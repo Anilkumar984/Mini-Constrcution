@@ -1,0 +1,905 @@
+// Home Dashboard, Central Timer Board, Sessions, Start Session, Session Detail, Toys & Settlement Modals
+import {
+  PAYMENT_METHODS, PRICING_METHODS, ROUNDING_MODES, TOY_CATEGORIES,
+  calculateBill, computeDashboard, el, estimateToyPrice, fmtClock, fmtDateTime, fmtInr, fmtNumInput,
+  fmtTimeOnly, iconSvg, isLiveStatus, pricingIncrement, pricingLabel, roleCaps, roundingLabel, vehicleBadge
+} from './utils.js';
+
+function statusPillClass(st) {
+  if (st === 'ACTIVE' || st === 'AVAILABLE') return 'ok';
+  if (st === 'MAINTENANCE' || st === 'CANCELLED') return 'err';
+  if (st === 'IN_USE') return 'primary';
+  return 'neutral';
+}
+
+function kvRow(k, v, cls = '') {
+  return el('div', { class: 'kv-row' }, [
+    el('span', { class: 'k', text: k }),
+    el('span', { class: `v ${cls}`.trim(), text: v })
+  ]);
+}
+
+function subTopBar(title, onBack, leadingBadge = null, trailing = null) {
+  return el('div', { class: 'sub-topbar' }, [
+    el('button', { class: 'icon-btn', 'aria-label': 'Back', onClick: onBack }, [iconSvg('back', 22)]),
+    leadingBadge,
+    el('h1', { text: title }),
+    trailing
+  ]);
+}
+
+export function renderDashboard(ctx) {
+  const { state, actions } = ctx;
+  const caps = roleCaps(state.activeGroup?.role);
+  const dash = computeDashboard(state);
+  const liveByToy = {};
+  state.sessions.filter((s) => isLiveStatus(s.status)).forEach((s) => { liveByToy[s.toy_id] = s; });
+
+  const out = [];
+  // Header
+  out.push(el('div', { class: 'topbar' }, [
+    el('div', { style: 'min-width:0;flex:1' }, [
+      el('h1', { text: state.activeGroup?.name || 'Mini Construction Zone' }),
+      el('div', { class: 'sub-row' }, [
+        el('span', { text: `${caps.role} • IST` }),
+        el('span', { class: `pill ${state.online ? (state.busy ? 'primary' : 'ok') : 'err'}`, text: state.online ? (state.busy ? 'SYNCING' : 'ONLINE') : 'OFFLINE' })
+      ])
+    ]),
+    el('div', { style: 'display:flex;gap:2px;align-items:center' }, [
+      window.innerWidth >= 700 ? el('button', {
+        class: 'icon-btn', title: state.apkFrame ? 'Switch to Wide View' : 'Switch to Phone APK View',
+        onClick: actions.toggleApkFrame
+      }, [iconSvg('phone', 20)]) : null,
+      el('button', { class: 'icon-btn', 'aria-label': 'Refresh', onClick: actions.syncNow }, [iconSvg('refresh', 21)])
+    ])
+  ]));
+
+  // Offline Drafts banner
+  if (state.drafts.length > 0) {
+    out.push(el('div', { class: 'card primary-tint', style: 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px' }, [
+      el('span', { style: 'font-weight:700;font-size:13px', text: `${state.drafts.length} unsent draft(s) waiting to sync` }),
+      state.online ? el('button', { class: 'btn sm', text: 'Sync', onClick: actions.syncDrafts }) : null
+    ]));
+  }
+
+  // Hero Collection Card
+  out.push(el('div', { class: 'hero' }, [
+    el('div', { class: 'hero-top' }, [
+      el('div', {}, [
+        el('div', { class: 'hero-label', text: "TODAY'S NET COLLECTION" }),
+        el('div', { class: 'hero-value', text: fmtInr(dash.netCollection) })
+      ]),
+      el('div', { class: 'hero-live-badge' }, [
+        el('div', { class: 'n', text: String(dash.activeSessions) }),
+        el('div', { class: 'l', text: 'LIVE' })
+      ])
+    ]),
+    el('div', { class: 'hero-row' }, [
+      el('div', { class: 'hero-mini' }, [el('div', { class: 'k', text: 'Collected' }), el('div', { class: 'v', text: fmtInr(dash.todayCollected) })]),
+      el('div', { class: 'hero-mini' }, [el('div', { class: 'k', text: 'Expenses' }), el('div', { class: 'v', text: fmtInr(dash.todayExpenses) })]),
+      el('div', { class: 'hero-mini' }, [el('div', { class: 'k', text: 'Pending' }), el('div', { class: 'v', text: fmtInr(dash.pendingPayments) })])
+    ]),
+    caps.canOperateSessions ? el('button', {
+      class: 'btn hero-btn block', text: '▶  Start Rental Session',
+      onClick: () => actions.openStartSession(null)
+    }) : null
+  ]));
+
+  // Central Live Timer Board
+  if (state.toys.length > 0) {
+    const timeUpCount = Object.values(liveByToy).filter((s) => {
+      const pm = Number(s.planned_minutes || 0);
+      return s.status === 'ACTIVE' && pm > 0 && calculateBill(s, state.nowMs).sec >= pm * 60;
+    }).length;
+
+    const grid = el('div', { class: 'timer-grid' });
+    state.toys.forEach((toy) => {
+      const live = liveByToy[toy.id];
+      const bill = live ? calculateBill(live, state.nowMs) : null;
+      const planned = Number(live?.planned_minutes || 0);
+      const isTimeUp = live && live.status === 'ACTIVE' && planned > 0 && bill.sec >= planned * 60;
+      const cls = isTimeUp ? 'timeup' : (live?.status === 'PAUSED' ? 'paused' : (live ? 'active' : (toy.status === 'MAINTENANCE' ? 'maintenance' : '')));
+
+      grid.appendChild(el('div', {
+        class: `timer-tile ${cls}`,
+        onClick: () => live ? actions.openSession(live.id) : (toy.status === 'AVAILABLE' && caps.canOperateSessions ? actions.openStartSession(toy.id) : actions.goTab('toys'))
+      }, [
+        el('div', { class: 'tile-head' }, [
+          vehicleBadge(toy.category, 'sm'),
+          el('div', { style: 'min-width:0' }, [
+            el('div', { class: 'tile-code', text: toy.toy_code }),
+            el('div', { class: 'tile-cat', text: toy.category })
+          ])
+        ]),
+        el('div', { class: 'tile-clock', text: bill ? fmtClock(bill.sec) : (toy.status === 'MAINTENANCE' ? 'SERV' : 'READY') }),
+        el('div', {
+          class: 'tile-sub',
+          text: isTimeUp ? `⏰ TIME UP (${planned}m)!`
+            : (bill ? `${fmtInr(bill.total)} • ${planned ? `${Math.floor(bill.sec / 60)}/${planned}m` : 'Open'}` : `Tap • ${fmtInr(toy.rental_rate)}`)
+        }),
+        live && live.status === 'ACTIVE' && caps.canOperateSessions ? el('div', { class: 'chip-row wrap', style: 'margin-top:7px' },
+          [5, 10, 15].map((m) => el('button', {
+            class: 'chip mini', text: `+${m}m`,
+            onClick: (e) => { e.stopPropagation(); actions.extendSession(live.id, m); }
+          }))
+        ) : null
+      ]));
+    });
+
+    out.push(el('div', { class: 'card' }, [
+      el('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap' }, [
+        el('div', { style: 'font-weight:800;font-size:15px', text: 'Live Timer Board' }),
+        el('div', { style: 'display:flex;gap:6px' }, [
+          timeUpCount > 0 ? el('span', { class: 'pill err', text: `⏰ ${timeUpCount} TIME UP` }) : null,
+          el('span', { class: 'pill primary', text: `${Object.keys(liveByToy).length} / ${state.toys.length} Live` })
+        ])
+      ]),
+      grid
+    ]));
+  }
+
+  // KPI Grid
+  out.push(el('div', { class: 'kpi-grid-3' }, [
+    el('div', { class: 'kpi-tile' }, [el('div', { class: 'kl', text: 'Available' }), el('div', { class: 'kv ok', text: String(dash.availableToys) })]),
+    el('div', { class: 'kpi-tile' }, [el('div', { class: 'kl', text: 'Occupied' }), el('div', { class: 'kv primary', text: String(dash.occupiedToys) })]),
+    el('div', { class: 'kpi-tile' }, [el('div', { class: 'kl', text: 'Service' }), el('div', { class: 'kv err', text: String(dash.maintenanceToys) })])
+  ]));
+  out.push(el('div', { class: 'kpi-grid-2' }, [
+    el('div', { class: 'kpi-tile' }, [el('div', { class: 'kl', text: 'Done Today' }), el('div', { class: 'kv', text: String(dash.completedToday) })]),
+    el('div', { class: 'kpi-tile' }, [el('div', { class: 'kl', text: 'Refunds' }), el('div', { class: 'kv err', text: fmtInr(dash.todayRefunds) })])
+  ]));
+
+  // Live Fleet Status
+  out.push(el('div', { class: 'section-head' }, [
+    el('div', {}, [
+      el('h2', { text: 'Live Fleet Status' }),
+      el('div', { class: 'sub', text: `${state.toys.length} toys in this group` })
+    ]),
+    el('button', { class: 'btn text-btn', text: 'Manage', onClick: () => actions.goTab('toys') })
+  ]));
+
+  if (!state.toys.length) {
+    out.push(el('div', { class: 'card', style: 'text-align:center;padding:24px' }, [
+      el('div', { style: 'font-weight:800;font-size:16px', text: 'No toys added yet' }),
+      el('p', { class: 'muted', text: 'Add your RC excavators, dumpers, and cranes in the Toys tab to start renting.' }),
+      caps.canManageToys ? el('button', { class: 'btn', text: 'Go to Toys', onClick: () => actions.goTab('toys') }) : null
+    ]));
+  } else {
+    state.toys.forEach((toy) => {
+      const live = liveByToy[toy.id];
+      const bill = live ? calculateBill(live, state.nowMs) : null;
+      out.push(el('div', {
+        class: `card clickable ${live ? 'live-border' : ''}`,
+        onClick: () => live ? actions.openSession(live.id) : (toy.status === 'AVAILABLE' && caps.canOperateSessions ? actions.openStartSession(toy.id) : actions.goTab('toys'))
+      }, [
+        el('div', { style: 'display:flex;align-items:center;gap:12px;justify-content:space-between' }, [
+          el('div', { style: 'display:flex;align-items:center;gap:12px;min-width:0;flex:1' }, [
+            vehicleBadge(toy.category, 'lg'),
+            el('div', { style: 'min-width:0' }, [
+              el('div', { style: 'font-weight:800;font-size:15px', text: `${toy.name} (${toy.toy_code})` }),
+              el('div', { class: 'muted', style: 'font-size:12px', text: `${toy.category} • ${fmtInr(toy.rental_rate)} / ${pricingLabel(toy.pricing_method)}` })
+            ])
+          ]),
+          el('span', { class: `pill ${statusPillClass(toy.status)}`, text: toy.status.replace('_', ' ') })
+        ]),
+        live && bill ? el('div', { class: 'card primary-tint compact', style: 'margin:10px 0 0;border:none;display:flex;justify-content:space-between;align-items:center;gap:10px' }, [
+          el('div', {}, [
+            el('div', { style: 'font-weight:700;font-size:13px', text: live.customer_name }),
+            el('div', { style: 'font-size:11px;opacity:0.8', text: `By ${live.operator_name || 'Operator'}` })
+          ]),
+          el('div', { style: 'display:flex;gap:14px;text-align:right' }, [
+            el('div', {}, [
+              el('div', { class: 'mono', style: 'font-weight:800;font-size:15px', text: fmtClock(bill.sec) }),
+              el('div', { style: 'font-size:10px;opacity:0.7', text: live.status === 'PAUSED' ? 'PAUSED' : 'ELAPSED' })
+            ]),
+            el('div', {}, [
+              el('div', { class: 'mono', style: 'font-weight:800;font-size:15px', text: fmtInr(bill.total) }),
+              el('div', { style: 'font-size:10px;opacity:0.7', text: 'EST. BILL' })
+            ])
+          ])
+        ]) : null
+      ]));
+    });
+  }
+
+  return out;
+}
+
+export function renderSessions(ctx) {
+  const { state, actions } = ctx;
+  const caps = roleCaps(state.activeGroup?.role);
+  const tab = state.sessionsFilter || 'LIVE';
+  const liveCount = state.sessions.filter((s) => isLiveStatus(s.status)).length;
+  const pendingCount = state.sessions.filter((s) => s.status === 'COMPLETED' && Number(s.balance_amount || 0) > 0.009).length;
+
+  const filtered = state.sessions.filter((s) => {
+    if (tab === 'LIVE') return isLiveStatus(s.status);
+    if (tab === 'PENDING') return s.status === 'COMPLETED' && Number(s.balance_amount || 0) > 0.009;
+    return s.status === 'COMPLETED' || s.status === 'CANCELLED';
+  });
+
+  const out = [
+    el('div', { class: 'section-head' }, [
+      el('div', {}, [
+        el('h2', { text: 'Sessions' }),
+        el('div', { class: 'sub', text: 'Server-synced timers & billing' })
+      ]),
+      caps.canOperateSessions ? el('button', { class: 'btn sm', text: '+ Start', onClick: () => actions.openStartSession(null) }) : null
+    ]),
+    el('div', { class: 'chip-row mb-8' }, [
+      el('button', { class: `chip ${tab === 'LIVE' ? 'selected' : ''}`, text: `Live (${liveCount})`, onClick: () => actions.setSessionsFilter('LIVE') }),
+      el('button', { class: `chip ${tab === 'PENDING' ? 'selected' : ''}`, text: `Pending Pay (${pendingCount})`, onClick: () => actions.setSessionsFilter('PENDING') }),
+      el('button', { class: `chip ${tab === 'DONE' ? 'selected' : ''}`, text: 'All Completed', onClick: () => actions.setSessionsFilter('DONE') })
+    ])
+  ];
+
+  if (!filtered.length) {
+    out.push(el('div', { class: 'card', style: 'text-align:center;padding:28px' }, [
+      el('div', { style: 'font-weight:700', text: tab === 'LIVE' ? 'No live sessions running' : (tab === 'PENDING' ? 'All bills are settled!' : 'No completed sessions yet') })
+    ]));
+    return out;
+  }
+
+  filtered.forEach((s) => {
+    const toy = state.toys.find((t) => t.id === s.toy_id);
+    const calc = calculateBill(s, state.nowMs);
+    const live = isLiveStatus(s.status);
+    const due = live ? calc.balance : Number(s.balance_amount || 0);
+    out.push(el('div', { class: `card clickable ${live ? 'live-border' : ''}`, onClick: () => actions.openSession(s.id) }, [
+      el('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:10px' }, [
+        el('div', { style: 'display:flex;align-items:center;gap:10px;min-width:0' }, [
+          vehicleBadge(toy?.category || s.snap_toy_name, 'sm'),
+          el('div', { style: 'min-width:0' }, [
+            el('div', { style: 'font-weight:800;font-size:16px', text: s.snap_toy_name }),
+            el('div', { class: 'muted', style: 'font-size:12px', text: `${s.customer_name} • ${fmtTimeOnly(s.started_at)}` })
+          ])
+        ]),
+        el('span', { class: `pill ${statusPillClass(s.status)}`, text: s.status })
+      ]),
+      el('div', { class: 'hero-row', style: 'margin:12px 0 0' }, [
+        el('div', {}, [
+          el('div', { class: 'muted', style: 'font-size:11px', text: 'Elapsed' }),
+          el('div', { class: 'mono', style: 'font-weight:800;font-size:16px', text: fmtClock(calc.sec) })
+        ]),
+        el('div', { style: 'text-align:center' }, [
+          el('div', { class: 'muted', style: 'font-size:11px', text: live ? 'Est. Bill' : 'Total' }),
+          el('div', { class: 'mono', style: 'font-weight:800;font-size:16px;color:var(--primary)', text: fmtInr(live ? calc.total : s.total_amount) })
+        ]),
+        el('div', { style: 'text-align:right' }, [
+          el('div', { class: 'muted', style: 'font-size:11px', text: 'Due' }),
+          el('div', { class: 'mono', style: `font-weight:800;font-size:15px;color:${due > 0.009 ? 'var(--danger)' : 'var(--tertiary)'}`, text: fmtInr(Math.max(0, due)) })
+        ])
+      ]),
+      live && caps.canOperateSessions ? el('div', { class: 'btn-row mt-12' }, [
+        s.status === 'ACTIVE'
+          ? el('button', { class: 'btn outline sm', text: 'Pause', onClick: (e) => { e.stopPropagation(); actions.pauseSession(s.id); } })
+          : el('button', { class: 'btn sm', text: 'Resume', onClick: (e) => { e.stopPropagation(); actions.resumeSession(s.id); } }),
+        el('button', { class: 'btn sm', text: 'Manage / Stop', onClick: (e) => { e.stopPropagation(); actions.openSession(s.id); } })
+      ]) : null
+    ]));
+  });
+  return out;
+}
+
+export function renderStartSession(ctx) {
+  const { state, actions } = ctx;
+  const available = state.toys.filter((t) => t.status === 'AVAILABLE');
+  const f = state.startForm;
+  if (!f.toyId || !available.some((t) => t.id === f.toyId)) f.toyId = available[0]?.id || '';
+  const selectedToy = available.find((t) => t.id === f.toyId) || null;
+  const est = selectedToy ? estimateToyPrice(selectedToy, f.openPlay ? 15 : f.duration) : 0;
+
+  const out = [subTopBar('Start Session', actions.goBack)];
+  if (!available.length) {
+    out.push(el('div', { class: 'card' }, [
+      el('div', { text: 'No toys are available right now. Mark one ready in Toys tab or stop a live session.' })
+    ]));
+    return out;
+  }
+
+  out.push(el('div', { style: 'font-weight:800;margin:6px 0 8px', text: '1. Select Toy' }));
+  out.push(el('div', { class: 'chip-row mb-8' }, available.map((toy) =>
+    el('button', {
+      class: `pick-card ${f.toyId === toy.id ? 'selected' : ''}`,
+      onClick: () => { f.toyId = toy.id; ctx.rerender(); }
+    }, [
+      vehicleBadge(toy.category, 'sm'),
+      el('div', { style: 'text-align:left' }, [
+        el('div', { style: 'font-weight:800;font-size:14px', text: toy.toy_code || toy.name }),
+        el('div', { class: 'muted', style: 'font-size:11px', text: `${fmtInr(toy.rental_rate)} / ${pricingLabel(toy.pricing_method)}` })
+      ])
+    ])
+  )));
+
+  if (selectedToy) {
+    out.push(el('div', { class: 'card' }, [
+      el('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px' }, [
+        el('div', { style: 'font-weight:800', text: '2. Play Time Selection' }),
+        el('span', { class: 'muted', style: 'font-size:11px', text: `Rate: ${fmtInr(selectedToy.rental_rate)} / ${pricingLabel(selectedToy.pricing_method)}` })
+      ]),
+      el('div', { class: 'chip-row' }, [
+        ...[15, 30, 45, 60].map((m) => el('button', {
+          class: `chip ${!f.openPlay && f.duration === m ? 'selected' : ''}`,
+          text: m === 15 ? '15 min (Minimum)' : `${m} min`,
+          onClick: () => { f.openPlay = false; f.duration = m; ctx.rerender(); }
+        })),
+        el('button', { class: `chip ${f.openPlay ? 'selected' : ''}`, text: 'Open Play', onClick: () => { f.openPlay = true; ctx.rerender(); } })
+      ]),
+      el('div', { class: 'notice', style: 'display:flex;justify-content:space-between;align-items:center' }, [
+        el('div', {}, [
+          el('div', { style: 'font-size:11px', text: f.openPlay ? 'Minimum charge (15m baseline)' : 'Estimated Play Charge' }),
+          el('div', { style: 'font-weight:800;font-size:13px', text: f.openPlay ? 'Open time (beeps on request)' : `${f.duration} minutes session` })
+        ]),
+        el('div', { class: 'mono', style: 'font-size:24px;font-weight:800;color:var(--primary)', text: fmtInr(est) })
+      ])
+    ]));
+
+    const advIn = el('input', {
+      type: 'number', placeholder: 'Enter advance amount (₹)', value: f.customAdv,
+      onInput: (e) => { f.customAdv = e.target.value; }
+    });
+    out.push(el('div', { class: 'card' }, [
+      el('div', { style: 'font-weight:800;margin-bottom:8px', text: '3. Advance Payment' }),
+      el('div', { class: 'chip-row wrap' }, [
+        el('button', { class: `chip ${f.advChoice === 0 ? 'selected' : ''}`, text: `Full Advance (${fmtInr(est)})`, onClick: () => { f.advChoice = 0; ctx.rerender(); } }),
+        el('button', { class: `chip ${f.advChoice === 1 ? 'selected' : ''}`, text: 'No Advance (₹0)', onClick: () => { f.advChoice = 1; ctx.rerender(); } }),
+        el('button', { class: `chip ${f.advChoice === 2 ? 'selected' : ''}`, text: 'Custom Amount', onClick: () => { f.advChoice = 2; ctx.rerender(); } })
+      ]),
+      f.advChoice === 2 ? el('div', { class: 'mt-8' }, [el('label', { text: 'Enter Advance Amount (₹)' }), advIn]) : null,
+      f.advChoice !== 1 ? el('div', { class: 'chip-row mt-8', style: 'align-items:center' }, [
+        el('span', { class: 'muted', style: 'font-size:12px;font-weight:700;margin-right:4px', text: 'Mode:' }),
+        ...PAYMENT_METHODS.map((pm) => el('button', {
+          class: `chip ${f.advMethod === pm.id ? 'selected' : ''}`, text: pm.label,
+          onClick: () => { f.advMethod = pm.id; ctx.rerender(); }
+        }))
+      ]) : null
+    ]));
+
+    const nameIn = el('input', { placeholder: 'e.g. Aarav / Parent Name', value: f.custName, onInput: (e) => { f.custName = e.target.value; } });
+    const phoneIn = el('input', { type: 'tel', placeholder: 'Phone Number (optional)', value: f.custPhone, onInput: (e) => { f.custPhone = e.target.value; } });
+    out.push(el('div', { class: 'card' }, [
+      el('div', { style: 'display:flex;justify-content:space-between;align-items:center' }, [
+        el('div', {}, [
+          el('div', { style: 'font-weight:800', text: 'Customer' }),
+          el('div', { class: 'muted', style: 'font-size:13px', text: f.custName.trim() || 'Default: Walk-in Customer' })
+        ]),
+        el('button', { class: 'btn text-btn', text: f.showCust ? 'Hide' : '+ Add Name / Phone', onClick: () => { f.showCust = !f.showCust; ctx.rerender(); } })
+      ]),
+      f.showCust ? el('div', {}, [el('label', { text: 'Customer Name (optional)' }), nameIn, el('label', { text: 'Phone Number (optional)' }), phoneIn]) : null
+    ]));
+
+    const advAmt = f.advChoice === 0 ? est : (f.advChoice === 1 ? 0 : Math.max(0, Number(f.customAdv || 0)));
+    out.push(el('button', {
+      class: 'btn lg block',
+      disabled: state.busy || !state.online,
+      text: `▶  START SESSION • ${f.openPlay ? 'OPEN TIME' : `${f.duration} MINS`} (${fmtInr(est)})`,
+      onClick: () => actions.startSession({
+        toyId: selectedToy.id,
+        customerName: f.custName.trim() || 'Walk-in Customer',
+        customerPhone: f.custPhone.trim(),
+        plannedMinutes: f.openPlay ? null : f.duration,
+        advanceAmount: advAmt,
+        advanceMethod: f.advMethod
+      })
+    }));
+  }
+  return out;
+}
+
+export function renderSessionDetail(ctx) {
+  const { state, actions } = ctx;
+  const caps = roleCaps(state.activeGroup?.role);
+  const s = state.sessions.find((x) => x.id === state.detailSessionId);
+  if (!s) return [subTopBar('Session Details', actions.goBack), el('div', { class: 'card', text: 'Session not found.' })];
+
+  const toy = state.toys.find((t) => t.id === s.toy_id);
+  const calc = calculateBill(s, state.nowMs);
+  const live = isLiveStatus(s.status);
+  const planned = Number(s.planned_minutes || 0);
+  const isTimeUp = s.status === 'ACTIVE' && planned > 0 && calc.sec >= planned * 60;
+  const payments = state.payments.filter((p) => p.session_id === s.id);
+  const refunds = state.refunds.filter((r) => r.session_id === s.id);
+
+  const out = [subTopBar(s.snap_toy_name, actions.goBack, vehicleBadge(toy?.category || s.snap_toy_name, 'sm'))];
+
+  if (isTimeUp) {
+    out.push(el('div', { class: 'card danger-border' }, [
+      el('div', { style: 'font-weight:800;font-size:16px', text: `⏰ Time's Up (${planned} min completed)!` }),
+      el('p', { style: 'margin:6px 0 10px;font-size:13px', text: 'Customer wants to play more? Tap to add time immediately:' }),
+      el('div', { class: 'chip-row wrap' }, [5, 10, 15, 30].map((m) =>
+        el('button', { class: 'btn danger sm', text: `+${m} min`, onClick: () => actions.extendSession(s.id, m) })
+      ))
+    ]));
+  }
+
+  out.push(el('div', { class: `big-timer-card ${isTimeUp ? 'timeup' : ''}` }, [
+    el('div', { style: 'display:flex;gap:8px;justify-content:center;align-items:center' }, [
+      el('span', { class: `pill ${statusPillClass(s.status)}`, text: s.status }),
+      isTimeUp ? el('span', { class: 'pill err', text: 'COMPLETED' }) : null
+    ]),
+    el('div', { class: 'clock', text: fmtClock(calc.sec) }),
+    el('div', { class: 'meta', text: `${planned > 0 ? `Planned: ${planned}m • ` : ''}Billable: ${calc.billMins} min • Started ${fmtTimeOnly(s.started_at)}` }),
+    el('div', { class: 'bill', text: fmtInr(live ? calc.total : s.total_amount) }),
+    el('div', { class: 'meta', style: 'margin-top:4px', text: `Snapshot: ${fmtInr(s.snap_rental_rate)} / ${pricingLabel(s.snap_pricing_method)} (${roundingLabel(s.snap_rounding_mode)})` })
+  ]));
+
+  if (live && caps.canOperateSessions) {
+    out.push(el('div', { class: 'btn-row mb-8' }, [
+      s.status === 'ACTIVE'
+        ? el('button', { class: 'btn outline', text: '⏸ Pause', onClick: () => actions.pauseSession(s.id) })
+        : el('button', { class: 'btn', text: '▶ Resume', onClick: () => actions.resumeSession(s.id) }),
+      el('button', { class: 'btn danger', text: '⏹ Stop & Bill', onClick: () => openStopSettleModal(ctx, s) })
+    ]));
+    out.push(el('div', { class: 'chip-row mb-8', style: 'align-items:center' }, [
+      el('span', { class: 'muted', style: 'font-size:12px;font-weight:700', text: 'Add Time:' }),
+      ...[5, 10, 15, 30].map((m) => el('button', { class: 'chip', text: `+${m}m`, onClick: () => actions.extendSession(s.id, m) }))
+    ]));
+  }
+
+  const bal = live ? calc.balance : Number(s.balance_amount || 0);
+  out.push(el('div', { class: 'card' }, [
+    el('div', { style: 'font-weight:800;font-size:17px;margin-bottom:8px', text: 'Bill Summary' }),
+    kvRow('Customer', `${s.customer_name}${s.customer_phone ? ` (${s.customer_phone})` : ''}`),
+    kvRow('Operator', s.operator_name || '—'),
+    el('div', { class: 'divider' }),
+    kvRow('Subtotal', fmtInr(live ? calc.subtotal : s.subtotal_amount), 'mono'),
+    Number(s.discount_amount || 0) > 0 ? kvRow('Discount', `-${fmtInr(s.discount_amount)}`, 'mono') : null,
+    Number(s.adjustment_amount || 0) !== 0 ? kvRow('Adjustment', fmtInr(s.adjustment_amount), 'mono') : null,
+    kvRow('Total Bill', fmtInr(live ? calc.total : s.total_amount), 'mono'),
+    kvRow('Total Paid', fmtInr(s.paid_amount), 'mono'),
+    Number(s.refunded_amount || 0) > 0 ? kvRow('Refunded', fmtInr(s.refunded_amount), 'mono') : null,
+    el('div', { class: 'divider' }),
+    kvRow('Balance Due', fmtInr(Math.max(0, bal)), `mono ${bal > 0.009 ? 'err' : 'ok'}`)
+  ]));
+
+  out.push(el('div', { class: 'btn-row mb-8' }, [
+    caps.canRecordPayments ? el('button', { class: 'btn', text: 'Record Payment', onClick: () => openPaymentModal(ctx, s) }) : null,
+    caps.canIssueRefunds && Number(s.paid_amount || 0) > Number(s.refunded_amount || 0)
+      ? el('button', { class: 'btn outline', text: 'Refund', onClick: () => openRefundModal(ctx, s) }) : null
+  ]));
+
+  out.push(el('div', { class: 'card' }, [
+    el('div', { style: 'font-weight:800;margin-bottom:8px', text: `Payment Ledger (${payments.length})` }),
+    !payments.length ? el('div', { class: 'muted', text: 'No payments recorded yet.' })
+      : el('div', {}, payments.map((p) => el('div', { class: 'kv-row' }, [
+        el('div', {}, [
+          el('div', { style: 'font-weight:700;font-size:13px', text: `${p.payment_type} • ${p.payment_method}` }),
+          el('div', { class: 'muted', style: 'font-size:11px', text: `${p.operator_name} • ${fmtDateTime(p.paid_at)}` })
+        ]),
+        el('span', { class: 'mono', style: 'font-weight:800;color:var(--tertiary)', text: fmtInr(p.amount) })
+      ]))),
+    refunds.length ? el('div', {}, [
+      el('div', { class: 'divider' }),
+      el('div', { style: 'font-weight:800;margin-bottom:6px', text: `Refunds (${refunds.length})` }),
+      ...refunds.map((r) => el('div', { class: 'kv-row' }, [
+        el('div', {}, [
+          el('div', { style: 'font-weight:700;font-size:13px', text: `${r.payment_method} • ${r.reason || 'Refund'}` }),
+          el('div', { class: 'muted', style: 'font-size:11px', text: fmtDateTime(r.refunded_at) })
+        ]),
+        el('span', { class: 'mono', style: 'font-weight:800;color:var(--danger)', text: `-${fmtInr(r.amount)}` })
+      ]))
+    ]) : null
+  ]));
+
+  if (state.sessionEvents.length > 0) {
+    out.push(el('div', { class: 'card' }, [
+      el('div', { style: 'font-weight:800;margin-bottom:8px', text: 'Activity Log' }),
+      ...state.sessionEvents.map((ev) => el('div', { class: 'kv-row' }, [
+        el('span', { style: 'font-size:13px', text: `${ev.event_type}: ${ev.note}` }),
+        el('span', { class: 'muted', style: 'font-size:11px;white-space:nowrap', text: fmtTimeOnly(ev.event_at) })
+      ]))
+    ]));
+  }
+  return out;
+}
+
+export function openStopSettleModal(ctx, session) {
+  const { actions } = ctx;
+  const root = document.getElementById('modal-root');
+  const calc = calculateBill(session, Date.now());
+  let discount = 0;
+  let adjustment = 0;
+  let reason = '';
+  let showAdj = false;
+  let collectVal = '';
+  let payMethod = 'CASH';
+
+  function draw() {
+    root.innerHTML = '';
+    const netPaid = Math.max(0, Number(session.paid_amount || 0) - Number(session.refunded_amount || 0));
+    const effectiveTotal = Math.max(0, Math.round((calc.subtotal - Math.max(0, discount) + adjustment) * 100) / 100);
+    const balanceDue = Math.max(0, Math.round((effectiveTotal - netPaid) * 100) / 100);
+    const hasZero = balanceDue <= 0.009;
+    const footerBtn = el('button', { class: `btn block ${hasZero ? 'success' : ''}` });
+    const msgEl = el('div', { class: 'field-err' });
+
+    function updateFooter() {
+      const amt = Number(collectVal || 0);
+      if (hasZero) {
+        footerBtn.disabled = false;
+        footerBtn.textContent = 'Complete with ₹0';
+        return;
+      }
+      footerBtn.disabled = !(amt > 0);
+      footerBtn.textContent = amt > 0 ? `Collect ${fmtInr(amt)} & Complete` : 'Enter Amount First';
+      if (!collectVal || amt <= 0) {
+        msgEl.className = 'field-err';
+        msgEl.textContent = 'Required: Enter received amount (> ₹0) to complete.';
+      } else if (amt < balanceDue) {
+        msgEl.className = 'field-err';
+        msgEl.textContent = `Partial payment: ${fmtInr(balanceDue - amt)} will remain pending.`;
+      } else if (amt > balanceDue) {
+        msgEl.className = 'field-ok';
+        msgEl.textContent = `Received more than due (${fmtInr(amt - balanceDue)} change/credit).`;
+      } else {
+        msgEl.className = 'field-ok';
+        msgEl.textContent = 'Matches exact balance due — session will close fully paid.';
+      }
+    }
+
+    const amtIn = el('input', {
+      type: 'number', placeholder: 'Enter amount received', value: collectVal,
+      onInput: (e) => { collectVal = e.target.value; updateFooter(); }
+    });
+    updateFooter();
+
+    footerBtn.addEventListener('click', async () => {
+      if (!hasZero && !(Number(collectVal || 0) > 0)) return;
+      root.innerHTML = '';
+      if (hasZero) {
+        await actions.stopSession(session.id, discount, adjustment, reason);
+      } else {
+        await actions.stopSessionWithPayment(session.id, Number(collectVal), payMethod, discount, adjustment, reason);
+      }
+    });
+
+    root.appendChild(el('div', { class: 'modal-backdrop', onClick: (e) => { if (e.target.classList.contains('modal-backdrop')) root.innerHTML = ''; } }, [
+      el('div', { class: 'modal' }, [
+        el('h2', { text: hasZero ? 'Complete Session (₹0 Due)' : 'Collect Payment to Complete' }),
+        el('div', { class: 'card compact', style: 'background:var(--surface-variant);border:none' }, [
+          kvRow('Billable Time', `${calc.billMins} min`, 'mono'),
+          kvRow('Total Session Bill', fmtInr(effectiveTotal), 'mono'),
+          kvRow('Advance / Paid So Far', fmtInr(netPaid), 'mono'),
+          el('div', { class: 'divider' }),
+          kvRow('Balance Due', fmtInr(balanceDue), `mono ${hasZero ? 'ok' : 'err'}`)
+        ]),
+        hasZero
+          ? el('div', { class: 'notice ok', text: 'Advance already received! Because payment covers the session bill, you can complete this session with ₹0 additional payment.' })
+          : el('div', {}, [
+            el('div', {
+              class: 'notice err',
+              text: netPaid > 0
+                ? `Extra Balance Due: ${fmtInr(balanceDue)}. Enter the received amount below before completing.`
+                : `No Advance Taken — Full Payment Due: ${fmtInr(balanceDue)}. You must enter the received amount below before completing.`
+            }),
+            el('div', { class: 'chip-row' }, [el('button', {
+              class: 'chip', text: `Fill Exact Due (${fmtInr(balanceDue)})`,
+              onClick: () => { collectVal = fmtNumInput(balanceDue); draw(); }
+            })]),
+            el('label', { text: 'Received Amount (₹) *' }), amtIn, msgEl,
+            el('label', { text: 'Received Via' }),
+            el('div', { class: 'chip-row' }, PAYMENT_METHODS.map((pm) => el('button', {
+              class: `chip ${payMethod === pm.id ? 'selected' : ''}`, text: pm.label,
+              onClick: () => { payMethod = pm.id; draw(); }
+            })))
+          ]),
+        el('button', {
+          class: 'btn text-btn mt-8',
+          text: showAdj ? 'Hide Discount / Adjustment' : 'Add Discount / Adjustment (optional)',
+          onClick: () => { showAdj = !showAdj; draw(); }
+        }),
+        showAdj ? el('div', { class: 'grid-2' }, [
+          el('div', {}, [el('label', { text: 'Discount (₹)' }), el('input', { type: 'number', value: discount, onInput: (e) => { discount = Math.max(0, Number(e.target.value || 0)); } })]),
+          el('div', {}, [el('label', { text: 'Adjustment (+/- ₹)' }), el('input', { type: 'number', value: adjustment, onInput: (e) => { adjustment = Number(e.target.value || 0); } })])
+        ]) : null,
+        showAdj ? el('div', {}, [
+          el('label', { text: 'Reason' }),
+          el('input', { value: reason, placeholder: 'Optional reason', onInput: (e) => { reason = e.target.value; } }),
+          el('button', { class: 'btn outline sm mt-8', text: 'Apply Discount / Adjustment', onClick: draw })
+        ]) : null,
+        el('div', { class: 'btn-row mt-12' }, [
+          el('button', { class: 'btn outline', text: 'Cancel', onClick: () => { root.innerHTML = ''; } }),
+          footerBtn
+        ])
+      ])
+    ]));
+  }
+  draw();
+}
+
+export function openPaymentModal(ctx, session) {
+  const { actions } = ctx;
+  const root = document.getElementById('modal-root');
+  const calc = calculateBill(session, Date.now());
+  const live = isLiveStatus(session.status);
+  const totalNow = live ? calc.total : Number(session.total_amount || 0);
+  const netPaid = Math.max(0, Number(session.paid_amount || 0) - Number(session.refunded_amount || 0));
+  const dueNow = Math.max(0, Math.round((totalNow - netPaid) * 100) / 100);
+  const zeroDue = dueNow <= 0.009;
+  let amountVal = '';
+  let method = 'CASH';
+  let note = '';
+
+  function draw() {
+    root.innerHTML = '';
+    const confirmBtn = el('button', { class: 'btn', text: zeroDue ? 'Record Extra Payment' : 'Confirm Payment', disabled: !(Number(amountVal || 0) > 0) });
+    const amtIn = el('input', {
+      type: 'number', placeholder: 'Enter amount', value: amountVal,
+      onInput: (e) => { amountVal = e.target.value; confirmBtn.disabled = !(Number(amountVal || 0) > 0); }
+    });
+    confirmBtn.addEventListener('click', async () => {
+      const a = Number(amountVal || 0);
+      if (!(a > 0)) return;
+      root.innerHTML = '';
+      await actions.recordPayment(session.id, a, method, note);
+    });
+
+    root.appendChild(el('div', { class: 'modal-backdrop', onClick: (e) => { if (e.target.classList.contains('modal-backdrop')) root.innerHTML = ''; } }, [
+      el('div', { class: 'modal' }, [
+        el('h2', { text: 'Record Payment' }),
+        el('div', {
+          class: `notice ${zeroDue ? 'ok' : ''}`,
+          text: zeroDue
+            ? `Advance Paid — ₹0 Balance Due. Total: ${fmtInr(totalNow)} • Advance Received: ${fmtInr(netPaid)}.`
+            : `Payment Due: ${fmtInr(dueNow)}. Total: ${fmtInr(totalNow)} • Paid So Far: ${fmtInr(netPaid)}. Enter received amount.`
+        }),
+        live && zeroDue ? el('button', {
+          class: 'btn success block mb-8', text: 'Complete Session with ₹0',
+          onClick: async () => { root.innerHTML = ''; await actions.stopSession(session.id, session.discount_amount || 0, session.adjustment_amount || 0, session.adjustment_reason || ''); }
+        }) : null,
+        dueNow > 0 ? el('div', { class: 'chip-row' }, [el('button', {
+          class: 'chip', text: `Fill Full Due (${fmtInr(dueNow)})`,
+          onClick: () => { amountVal = fmtNumInput(dueNow); draw(); }
+        })]) : null,
+        el('label', { text: zeroDue ? 'Optional Extra Amount (₹)' : 'Received Amount (₹) *' }), amtIn,
+        el('label', { text: 'Payment Mode' }),
+        el('div', { class: 'chip-row' }, PAYMENT_METHODS.map((pm) => el('button', {
+          class: `chip ${method === pm.id ? 'selected' : ''}`, text: pm.label,
+          onClick: () => { method = pm.id; draw(); }
+        }))),
+        el('label', { text: 'Reference / Note (optional)' }),
+        el('input', { value: note, placeholder: 'UPI ref / note', onInput: (e) => { note = e.target.value; } }),
+        el('div', { class: 'btn-row mt-12' }, [
+          el('button', { class: 'btn outline', text: 'Cancel', onClick: () => { root.innerHTML = ''; } }),
+          confirmBtn
+        ])
+      ])
+    ]));
+  }
+  draw();
+}
+
+export function openRefundModal(ctx, session) {
+  const { actions } = ctx;
+  const root = document.getElementById('modal-root');
+  let amountVal = '';
+  let method = 'CASH';
+  let reason = '';
+  const maxRefund = Math.max(0, Number(session.paid_amount || 0) - Number(session.refunded_amount || 0));
+
+  function draw() {
+    root.innerHTML = '';
+    const confirmBtn = el('button', { class: 'btn danger', text: 'Confirm Refund', disabled: !(Number(amountVal || 0) > 0) });
+    const amtIn = el('input', {
+      type: 'number', placeholder: `Up to ${fmtInr(maxRefund)}`, value: amountVal,
+      onInput: (e) => { amountVal = e.target.value; confirmBtn.disabled = !(Number(amountVal || 0) > 0); }
+    });
+    confirmBtn.addEventListener('click', async () => {
+      const a = Number(amountVal || 0);
+      if (!(a > 0)) return;
+      root.innerHTML = '';
+      await actions.recordRefund(session.id, a, method, reason);
+    });
+    root.appendChild(el('div', { class: 'modal-backdrop', onClick: (e) => { if (e.target.classList.contains('modal-backdrop')) root.innerHTML = ''; } }, [
+      el('div', { class: 'modal' }, [
+        el('h2', { text: 'Issue Refund' }),
+        el('div', { class: 'notice err', text: `Maximum refundable for this session: ${fmtInr(maxRefund)}` }),
+        el('label', { text: 'Refund Amount (₹) *' }), amtIn,
+        el('label', { text: 'Refund Mode' }),
+        el('div', { class: 'chip-row' }, PAYMENT_METHODS.map((pm) => el('button', {
+          class: `chip ${method === pm.id ? 'selected' : ''}`, text: pm.label,
+          onClick: () => { method = pm.id; draw(); }
+        }))),
+        el('label', { text: 'Refund Reason' }),
+        el('input', { value: reason, placeholder: 'Reason', onInput: (e) => { reason = e.target.value; } }),
+        el('div', { class: 'btn-row mt-12' }, [
+          el('button', { class: 'btn outline', text: 'Cancel', onClick: () => { root.innerHTML = ''; } }),
+          confirmBtn
+        ])
+      ])
+    ]));
+  }
+  draw();
+}
+
+export function renderToys(ctx) {
+  const { state, actions } = ctx;
+  const caps = roleCaps(state.activeGroup?.role);
+  const q = (state.toySearch || '').toLowerCase();
+  const sf = state.toyStatusFilter || '';
+
+  const filtered = state.toys.filter((t) => {
+    const mq = !q || t.name.toLowerCase().includes(q) || t.toy_code.toLowerCase().includes(q) || t.category.toLowerCase().includes(q);
+    const ms = !sf || t.status === sf;
+    return mq && ms;
+  });
+
+  const searchIn = el('input', {
+    placeholder: 'Search name, ID, or category…', value: state.toySearch || '',
+    onInput: (e) => { state.toySearch = e.target.value; ctx.rerender(true); }
+  });
+
+  const out = [
+    el('div', { class: 'section-head' }, [
+      el('div', {}, [
+        el('h2', { text: 'Toy Inventory' }),
+        el('div', { class: 'sub', text: `${state.toys.length} unlimited configurable toys` })
+      ]),
+      caps.canManageToys ? el('button', { class: 'btn sm', text: '+ Add Toy', onClick: () => openToyEditorModal(ctx, null) }) : null
+    ]),
+    searchIn,
+    el('div', { class: 'chip-row mt-8 mb-8' }, [
+      el('button', { class: `chip ${!sf ? 'selected' : ''}`, text: `All (${state.toys.length})`, onClick: () => { state.toyStatusFilter = ''; ctx.rerender(); } }),
+      ...['AVAILABLE', 'IN_USE', 'MAINTENANCE'].map((st) => el('button', {
+        class: `chip ${sf === st ? 'selected' : ''}`,
+        text: `${st.replace('_', ' ')} (${state.toys.filter((t) => t.status === st).length})`,
+        onClick: () => { state.toyStatusFilter = sf === st ? '' : st; ctx.rerender(); }
+      }))
+    ])
+  ];
+
+  if (!filtered.length) {
+    out.push(el('div', { class: 'card', style: 'text-align:center;padding:24px' }, [
+      el('div', { style: 'font-weight:800;font-size:17px', text: 'Your bay is ready' }),
+      el('p', { class: 'muted', text: 'Add excavators, dumpers, cranes, or bulldozers with independent rates and billing increments.' })
+    ]));
+    return out;
+  }
+
+  filtered.forEach((toy) => {
+    out.push(el('div', { class: 'card' }, [
+      el('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:10px' }, [
+        el('div', { style: 'display:flex;align-items:center;gap:12px;min-width:0' }, [
+          vehicleBadge(toy.category, 'lg'),
+          el('div', { style: 'min-width:0' }, [
+            el('div', { style: 'font-weight:800;font-size:17px', text: toy.name }),
+            el('div', { class: 'muted', style: 'font-size:12px', text: `${toy.toy_code} • ${toy.category}` })
+          ])
+        ]),
+        el('span', { class: `pill ${statusPillClass(toy.status)}`, text: toy.status.replace('_', ' ') })
+      ]),
+      toy.description ? el('p', { class: 'muted', style: 'margin:8px 0 0;font-size:13px', text: toy.description }) : null,
+      el('div', { class: 'metric-pair mt-8' }, [
+        el('div', { class: 'metric-box' }, [
+          el('div', { class: 'ml', text: 'Rate' }),
+          el('div', { class: 'mv', text: `${fmtInr(toy.rental_rate)} / ${pricingLabel(toy.pricing_method)}` })
+        ]),
+        el('div', { class: 'metric-box' }, [
+          el('div', { class: 'ml', text: 'Rules' }),
+          el('div', { class: 'mv', style: 'font-family:inherit;font-size:12px', text: `${roundingLabel(toy.rounding_mode)} • Grace ${toy.grace_period_minutes}m` })
+        ])
+      ]),
+      el('div', { class: 'btn-row mt-12' }, [
+        toy.status === 'AVAILABLE' && caps.canOperateSessions
+          ? el('button', { class: 'btn sm', text: '▶ Rent Now', onClick: () => actions.openStartSession(toy.id) }) : null,
+        caps.canManageToys && toy.status === 'AVAILABLE'
+          ? el('button', { class: 'btn outline sm', text: 'Service', onClick: () => actions.updateToyStatus(toy.id, 'MAINTENANCE', 'Routine check') }) : null,
+        caps.canManageToys && toy.status === 'MAINTENANCE'
+          ? el('button', { class: 'btn success sm', text: 'Mark Ready', onClick: () => actions.updateToyStatus(toy.id, 'AVAILABLE', '') }) : null,
+        caps.canManageToys
+          ? el('button', { class: 'btn outline sm', text: 'Edit', onClick: () => openToyEditorModal(ctx, toy) }) : null
+      ])
+    ]));
+  });
+  return out;
+}
+
+export function openToyEditorModal(ctx, existing) {
+  const { state, actions } = ctx;
+  const root = document.getElementById('modal-root');
+  const form = {
+    name: existing?.name || '',
+    toy_code: existing?.toy_code || '',
+    category: existing?.category || 'Excavator',
+    description: existing?.description || '',
+    pricing_method: existing?.pricing_method || state.settings?.default_pricing_method || 'PER_10_MIN',
+    rental_rate: existing?.rental_rate ?? 50,
+    minimum_charge: existing?.minimum_charge ?? 75,
+    grace_period_minutes: existing?.grace_period_minutes ?? 1,
+    rounding_mode: existing?.rounding_mode || 'ROUND_UP',
+    fixed_package_minutes: existing?.fixed_package_minutes ?? 30,
+    minMins: existing ? 0 : 15
+  };
+
+  function recalcMin() {
+    const r = Number(form.rental_rate || 0);
+    const inc = pricingIncrement(form.pricing_method);
+    if (form.minMins <= 0 || r <= 0 || inc <= 0) { form.minimum_charge = 0; return; }
+    form.minimum_charge = Math.ceil(form.minMins / inc) * r;
+  }
+
+  function draw() {
+    root.innerHTML = '';
+    const saveBtn = el('button', { class: 'btn', text: 'Save Toy', disabled: !form.name.trim() || !form.toy_code.trim() });
+    const syncSave = () => { saveBtn.disabled = !form.name.trim() || !form.toy_code.trim(); };
+    const previewEl = el('div', { class: 'notice neutral' });
+    const minChargeIn = el('input', {
+      type: 'number', value: form.minimum_charge,
+      onInput: (e) => { form.minimum_charge = Number(e.target.value || 0); syncPreview(); }
+    });
+    const syncPreview = () => {
+      previewEl.textContent = `Preview: ${fmtInr(form.rental_rate)} per ${pricingLabel(form.pricing_method)} • Min ${fmtInr(form.minimum_charge)} • ${roundingLabel(form.rounding_mode)} after ${form.grace_period_minutes}m grace`;
+    };
+    syncPreview();
+
+    saveBtn.addEventListener('click', async () => {
+      root.innerHTML = '';
+      await actions.saveToy({
+        ...form,
+        id: existing?.id,
+        group_id: state.activeGroup.id,
+        status: existing?.status || 'AVAILABLE',
+        maintenance_notes: existing?.maintenance_notes || '',
+        billing_increment_minutes: pricingIncrement(form.pricing_method)
+      }, !existing);
+    });
+
+    root.appendChild(el('div', { class: 'modal-backdrop', onClick: (e) => { if (e.target.classList.contains('modal-backdrop')) root.innerHTML = ''; } }, [
+      el('div', { class: 'modal' }, [
+        el('h2', { text: existing ? 'Edit Toy Details' : 'Add Toy to Fleet' }),
+        el('label', { text: 'Toy Name *' }),
+        el('input', { value: form.name, placeholder: 'e.g. CAT Excavator 01', onInput: (e) => { form.name = e.target.value; syncSave(); } }),
+        el('label', { text: 'Unique Toy ID / Code *' }),
+        el('input', { value: form.toy_code, placeholder: 'e.g. EXC-01', onInput: (e) => { form.toy_code = e.target.value.toUpperCase(); e.target.value = form.toy_code; syncSave(); } }),
+        el('label', { text: 'Category' }),
+        el('div', { class: 'chip-row wrap' }, TOY_CATEGORIES.map((c) => el('button', {
+          class: `chip ${form.category.toLowerCase() === c.toLowerCase() ? 'selected' : ''}`, text: c,
+          onClick: () => { form.category = c; draw(); }
+        }))),
+        el('div', { class: 'card compact mt-12', style: 'background:var(--surface-variant);border:none' }, [
+          el('div', { style: 'font-weight:800;font-size:13px', text: '1. Price & Minutes Setup' }),
+          el('label', { text: 'Price (₹)' }),
+          el('input', {
+            type: 'number', value: form.rental_rate,
+            onInput: (e) => { form.rental_rate = Number(e.target.value || 0); recalcMin(); minChargeIn.value = form.minimum_charge; syncPreview(); }
+          }),
+          el('label', { text: 'For Every (Minutes)' }),
+          el('div', { class: 'chip-row wrap' }, PRICING_METHODS.map((pm) => el('button', {
+            class: `chip ${form.pricing_method === pm.id ? 'selected' : ''}`, text: pm.short,
+            onClick: () => { form.pricing_method = pm.id; recalcMin(); draw(); }
+          }))),
+          form.pricing_method === 'FIXED_PACKAGE' ? el('div', {}, [
+            el('label', { text: 'Package Duration (Minutes)' }),
+            el('input', { type: 'number', value: form.fixed_package_minutes, onInput: (e) => { form.fixed_package_minutes = Number(e.target.value || 30); } })
+          ]) : null
+        ]),
+        el('div', { class: 'card compact', style: 'background:var(--primary-container);border:none;color:var(--on-primary-container)' }, [
+          el('div', { style: 'font-weight:800;font-size:13px', text: '2. Minimum Play Time per Session' }),
+          el('div', { class: 'chip-row wrap mt-8' }, [
+            [15, '15 min (Rec)'], [10, '10 min'], [30, '30 min'], [0, 'No Min']
+          ].map(([m, label]) => el('button', {
+            class: `chip ${form.minMins === m ? 'selected' : ''}`, text: label,
+            onClick: () => { form.minMins = m; recalcMin(); draw(); }
+          }))),
+          el('div', { class: 'grid-2 mt-8' }, [
+            el('div', {}, [el('label', { text: 'Minimum Charge (₹)' }), minChargeIn]),
+            el('div', {}, [el('label', { text: 'Grace (min)' }), el('input', { type: 'number', value: form.grace_period_minutes, onInput: (e) => { form.grace_period_minutes = Number(e.target.value || 0); syncPreview(); } })])
+          ])
+        ]),
+        previewEl,
+        el('label', { text: 'Billing Rounding' }),
+        el('div', { class: 'chip-row' }, ROUNDING_MODES.map((rm) => el('button', {
+          class: `chip ${form.rounding_mode === rm.id ? 'selected' : ''}`, text: rm.label,
+          onClick: () => { form.rounding_mode = rm.id; draw(); }
+        }))),
+        el('label', { text: 'Description / Notes (optional)' }),
+        el('input', { value: form.description, placeholder: 'Notes', onInput: (e) => { form.description = e.target.value; } }),
+        el('div', { class: 'btn-row mt-12' }, [
+          el('button', { class: 'btn outline', text: 'Cancel', onClick: () => { root.innerHTML = ''; } }),
+          saveBtn
+        ])
+      ])
+    ]));
+  }
+  draw();
+}

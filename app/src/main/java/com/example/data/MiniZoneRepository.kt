@@ -83,6 +83,7 @@ class MiniZoneRepository(
     val themePalette: Flow<String> = prefs.themePalette
     val backupSchedule: Flow<BackupSchedule> = prefs.backupSchedule
     val lastSyncAt: Flow<String?> = prefs.lastSyncAt
+    val pwaUrl: Flow<String> = prefs.pwaUrl
 
     val toys: Flow<List<Toy>> = activeGroupId.flatMapLatest { gid ->
         if (gid.isNullOrBlank()) flowOf(emptyList())
@@ -521,6 +522,8 @@ class MiniZoneRepository(
     suspend fun setTheme(followSystem: Boolean, darkTheme: Boolean) = prefs.setTheme(followSystem, darkTheme)
 
     suspend fun setThemePalette(paletteName: String) = prefs.setThemePalette(paletteName)
+
+    suspend fun setPwaUrl(url: String) = prefs.setPwaUrl(url)
 
     suspend fun setBackupSchedule(schedule: BackupSchedule) = prefs.setBackupSchedule(schedule)
 

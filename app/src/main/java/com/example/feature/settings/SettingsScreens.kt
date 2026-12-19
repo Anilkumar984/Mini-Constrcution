@@ -1,5 +1,7 @@
 package com.example.feature.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -49,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -73,8 +76,12 @@ fun SettingsScreen(
     onSelectGroup: (BusinessGroup) -> Unit,
     onSetTheme: (Boolean, Boolean) -> Unit,
     onSetThemePalette: (AppThemePalette) -> Unit = {},
+    onSetPwaUrl: (String) -> Unit = {},
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
+    var pwaUrlDraft by remember(state.pwaUrl) { mutableStateOf(state.pwaUrl) }
+    val validPwaUrl = state.pwaUrl.trim().takeIf { it.startsWith("https://") || it.startsWith("http://") }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
@@ -225,10 +232,55 @@ fun SettingsScreen(
                     }
 
                     Text(
-                        text = "Android uses this installed APK, while iPhone / iPad / laptops can run the companion Web PWA inside the project's web_pwa folder (host free on Netlify Drop, GitHub Pages, or Cloudflare Pages). Both connect to the exact same Supabase database in real time.",
+                        text = "Android uses this installed APK, while iPhone / iPad / laptops can run the full-parity Web PWA from the project's web_pwa folder (exact same screens, themes, and Supabase database).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
+
+                    OutlinedTextField(
+                        value = pwaUrlDraft,
+                        onValueChange = { pwaUrlDraft = it },
+                        label = { Text("Hosted PWA URL (Netlify / Pages)") },
+                        placeholder = { Text("https://your-zone.netlify.app") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { onSetPwaUrl(pwaUrlDraft) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Save Link")
+                        }
+                        if (validPwaUrl != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(validPwaUrl)))
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Open Web")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, "Mini Construction Zone Web App (PWA): $validPwaUrl")
+                                    }
+                                    context.startActivity(Intent.createChooser(share, "Share Web PWA Link"))
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Share")
+                            }
+                        }
+                    }
 
                     Text(
                         text = "On iPhone Safari: Open your hosted PWA URL → Share → Add to Home Screen to launch it just like an app.",

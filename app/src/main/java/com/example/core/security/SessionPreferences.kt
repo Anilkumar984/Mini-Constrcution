@@ -29,6 +29,7 @@ class SessionPreferences(private val context: Context) {
         val THEME_PALETTE = stringPreferencesKey("theme_palette")
         val BACKUP_SCHEDULE = stringPreferencesKey("backup_schedule")
         val LAST_SYNC_AT = stringPreferencesKey("last_sync_at")
+        val PWA_URL = stringPreferencesKey("pwa_url")
     }
 
     val authSession: Flow<AuthSession?> = context.zoneDataStore.data.map { prefs ->
@@ -54,6 +55,7 @@ class SessionPreferences(private val context: Context) {
         BackupSchedule.from(it[Keys.BACKUP_SCHEDULE])
     }
     val lastSyncAt: Flow<String?> = context.zoneDataStore.data.map { it[Keys.LAST_SYNC_AT] }
+    val pwaUrl: Flow<String> = context.zoneDataStore.data.map { it[Keys.PWA_URL] ?: "" }
 
     suspend fun saveAuthSession(session: AuthSession) {
         context.zoneDataStore.edit { prefs ->
@@ -97,6 +99,12 @@ class SessionPreferences(private val context: Context) {
     suspend fun setLastSyncAt(iso: String) {
         context.zoneDataStore.edit { prefs ->
             prefs[Keys.LAST_SYNC_AT] = iso
+        }
+    }
+
+    suspend fun setPwaUrl(url: String) {
+        context.zoneDataStore.edit { prefs ->
+            prefs[Keys.PWA_URL] = url.trim()
         }
     }
 

@@ -298,6 +298,7 @@ private fun MiniConstructionRoot(vm: MainViewModel, state: com.example.ui.MainUi
                             onSelectGroup = vm::selectGroup,
                             onSetTheme = vm::setTheme,
                             onSetThemePalette = vm::setThemePalette,
+                            onSetPwaUrl = vm::setPwaUrl,
                             onSignOut = vm::signOut
                         )
                     }

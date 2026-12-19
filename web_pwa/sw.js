@@ -1,9 +1,14 @@
-const CACHE_NAME = 'mcz-pwa-v1';
+const CACHE_NAME = 'mcz-pwa-v2';
 const STATIC_ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './api.js',
+  './utils.js',
+  './export.js',
+  './views_ops.js',
+  './views_admin.js',
   './manifest.json',
   './icons/icon.svg'
 ];
@@ -26,7 +31,7 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
-  if (req.method !== 'GET' || req.url.includes('supabase.co')) return;
+  if (req.method !== 'GET' || req.url.includes('supabase.co') || req.url.includes('/rest/v1/') || req.url.includes('/auth/v1/')) return;
   event.respondWith(
     caches.match(req).then((cached) => cached || fetch(req))
   );

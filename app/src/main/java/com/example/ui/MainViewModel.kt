@@ -67,6 +67,7 @@ data class MainUiState(
     val followSystemTheme: Boolean = true,
     val darkTheme: Boolean = false,
     val themePalette: AppThemePalette = AppThemePalette.AMBER,
+    val pwaUrl: String = "",
     val backupSchedule: BackupSchedule = BackupSchedule.DAILY,
     val toys: List<Toy> = emptyList(),
     val sessions: List<RentalSession> = emptyList(),
@@ -164,6 +165,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.themePalette.collectLatest { raw ->
                 _state.update { it.copy(themePalette = AppThemePalette.from(raw)) }
+            }
+        }
+        viewModelScope.launch {
+            repo.pwaUrl.collectLatest { url ->
+                _state.update { it.copy(pwaUrl = url) }
             }
         }
         viewModelScope.launch {
@@ -542,6 +548,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemePalette(palette: AppThemePalette) {
         viewModelScope.launch { repo.setThemePalette(palette.name) }
+    }
+
+    fun setPwaUrl(url: String) {
+        viewModelScope.launch {
+            repo.setPwaUrl(url)
+            _state.update { it.copy(infoMessage = if (url.isBlank()) "PWA link cleared." else "PWA link saved.") }
+        }
     }
 
     fun setBackupSchedule(schedule: BackupSchedule) {

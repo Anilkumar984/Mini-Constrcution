@@ -9,13 +9,16 @@
   <meta name="apple-mobile-web-app-title" content="MCZ Timers" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./icons/icon.svg" />
-  <title>Mini Construction Zone — PWA</title>
+  <title>Mini Construction Zone</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <div id="toast" class="toast hidden"></div>
-  <main id="app" class="app-shell"></main>
-  <nav id="bottom-nav" class="bottom-nav hidden"></nav>
+  <div class="layout-root">
+    <aside id="nav-rail" class="nav-rail hidden" aria-label="Primary navigation"></aside>
+    <main id="app" class="app-shell"></main>
+  </div>
+  <nav id="bottom-nav" class="bottom-nav hidden" aria-label="Primary navigation"></nav>
   <div id="modal-root"></div>
   <script src="./app.js" type="module"></script>
 </body>

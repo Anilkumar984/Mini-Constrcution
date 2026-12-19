@@ -1,0 +1,528 @@
+// Setup, Auth, Group Onboarding, Reports, Settings, Expenses, Team, Backup, Business Rules & Audit Logs
+import {
+  BACKUP_SCHEDULES, EXPENSE_CATEGORIES, PALETTES, PAYMENT_METHODS, PRICING_METHODS, ROUNDING_MODES,
+  computeDashboard, computeReport, el, fmtDateTime, fmtInr, iconSvg, pricingIncrement, roleCaps, todayKolkata, vehicleBadge
+} from './utils.js';
+
+function subTopBar(title, onBack, trailing = null) {
+  return el('div', { class: 'sub-topbar' }, [
+    el('button', { class: 'icon-btn', 'aria-label': 'Back', onClick: onBack }, [iconSvg('back', 22)]),
+    el('h1', { text: title }),
+    trailing
+  ]);
+}
+
+function kvRow(k, v, cls = '') {
+  return el('div', { class: 'kv-row' }, [
+    el('span', { class: 'k', text: k }),
+    el('span', { class: `v ${cls}`.trim(), text: v })
+  ]);
+}
+
+export function renderSetup(ctx) {
+  const { state, actions } = ctx;
+  const urlIn = el('input', { placeholder: 'https://your-project.supabase.co', value: state.cfg?.url || '' });
+  const keyIn = el('input', { placeholder: 'sb_publishable_... or anon key', value: state.cfg?.anonKey || '' });
+  return [
+    el('div', { class: 'auth-hero' }, [
+      el('div', { class: 'auth-hero-art' }, [vehicleBadge('Excavator', 'lg')]),
+      el('span', { class: 'pill amber', style: 'width:fit-content', text: 'LIVE TEAM SYNC' }),
+      el('h1', { text: 'Mini Construction Zone' }),
+      el('p', { text: 'Connect to the same Supabase database as your Android APK.' })
+    ]),
+    el('div', { class: 'auth-body' }, [
+      el('div', { class: 'card' }, [
+        el('label', { text: 'Supabase Project URL' }), urlIn,
+        el('label', { text: 'Supabase Publishable / Anon Key' }), keyIn,
+        el('div', { class: 'notice', text: 'Stored only in this device browser. Never hardcoded in source code.' }),
+        el('button', {
+          class: 'btn lg block mt-12', text: 'Save & Continue',
+          onClick: () => actions.saveSupabaseConfig(urlIn.value.trim(), keyIn.value.trim())
+        })
+      ])
+    ])
+  ];
+}
+
+export function renderAuth(ctx) {
+  const { state, actions } = ctx;
+  const mode = state.authMode || 'signin'; // signin | register | reset
+  const nameIn = el('input', { placeholder: 'Full Name', value: state.authDraft?.name || '', onInput: (e) => { state.authDraft.name = e.target.value; } });
+  const emailIn = el('input', { type: 'email', placeholder: 'Email Address', value: state.authDraft?.email || '', onInput: (e) => { state.authDraft.email = e.target.value; } });
+  const passIn = el('input', { type: state.showPass ? 'text' : 'password', placeholder: 'Password', value: state.authDraft?.pass || '', onInput: (e) => { state.authDraft.pass = e.target.value; } });
+
+  return [
+    el('div', { class: 'auth-hero' }, [
+      el('span', { class: 'pill amber', style: 'width:fit-content', text: 'LIVE TEAM SYNC' }),
+      el('h1', { text: 'Mini Construction Zone' }),
+      el('p', { text: 'RC Toy Rental Timer & Billing — Web PWA + Android APK' })
+    ]),
+    el('div', { class: 'auth-body' }, [
+      el('div', { class: 'segmented' }, [
+        el('button', { class: `seg-btn ${mode === 'signin' ? 'active' : ''}`, text: 'Sign In', onClick: () => { state.authMode = 'signin'; ctx.rerender(); } }),
+        el('button', { class: `seg-btn ${mode === 'register' ? 'active' : ''}`, text: 'Register', onClick: () => { state.authMode = 'register'; ctx.rerender(); } })
+      ]),
+      el('div', { class: 'card' }, [
+        mode === 'reset' ? el('div', {}, [
+          el('div', { style: 'font-weight:800;font-size:18px', text: 'Reset Password' }),
+          el('p', { class: 'muted', style: 'font-size:13px', text: 'Enter your account email and we will send a Supabase password reset link.' })
+        ]) : null,
+        mode === 'register' ? el('div', {}, [el('label', { text: 'Full Name' }), nameIn]) : null,
+        el('label', { text: 'Email Address' }), emailIn,
+        mode !== 'reset' ? el('div', {}, [
+          el('label', { text: 'Password' }),
+          el('div', { style: 'display:flex;gap:6px;align-items:center' }, [
+            passIn,
+            el('button', { class: 'btn outline sm', type: 'button', text: state.showPass ? 'Hide' : 'Show', onClick: () => { state.showPass = !state.showPass; ctx.rerender(); } })
+          ])
+        ]) : null,
+        el('button', {
+          class: 'btn lg block mt-12', disabled: state.busy,
+          text: mode === 'signin' ? 'Sign In' : (mode === 'register' ? 'Create Account' : 'Send Reset Link'),
+          onClick: () => {
+            if (mode === 'signin') actions.signIn(emailIn.value.trim(), passIn.value);
+            else if (mode === 'register') actions.signUp(nameIn.value.trim(), emailIn.value.trim(), passIn.value);
+            else actions.resetPassword(emailIn.value.trim());
+          }
+        }),
+        el('div', { style: 'text-align:center;margin-top:6px' }, [
+          mode === 'signin'
+            ? el('button', { class: 'btn text-btn', text: 'Forgot password?', onClick: () => { state.authMode = 'reset'; ctx.rerender(); } })
+            : (mode === 'reset' ? el('button', { class: 'btn text-btn', text: 'Back to Sign In', onClick: () => { state.authMode = 'signin'; ctx.rerender(); } }) : null)
+        ])
+      ]),
+      el('button', { class: 'btn outline block mt-8', text: 'Change Supabase URL / Key', onClick: actions.clearSupabaseConfig })
+    ])
+  ];
+}
+
+export function renderGroupOnboarding(ctx) {
+  const { state, actions } = ctx;
+  const gIn = el('input', { placeholder: 'e.g. Mini Construction Zone - Mall Bay' });
+  const cIn = el('input', { placeholder: '8-character invitation code', onInput: (e) => { e.target.value = e.target.value.toUpperCase().slice(0, 12); } });
+  return [
+    el('div', { class: 'topbar' }, [
+      el('div', {}, [
+        el('h1', { text: 'Set Up Your Zone' }),
+        el('div', { class: 'sub-row', text: `Signed in as ${state.auth?.user?.email || ''}` })
+      ]),
+      el('button', { class: 'btn text-btn', text: 'Sign Out', onClick: actions.signOut })
+    ]),
+    el('div', { class: 'card' }, [
+      el('div', { style: 'font-weight:800;font-size:18px', text: 'Create New Business Group' }),
+      el('p', { class: 'muted', style: 'font-size:13px', text: 'You will become OWNER with full control over toys, pricing, team roles, payments, and backups.' }),
+      el('label', { text: 'Business / Stall Name' }), gIn,
+      el('button', { class: 'btn block mt-12', text: 'Create Business Group', onClick: () => actions.createGroup(gIn.value.trim()) })
+    ]),
+    el('div', { class: 'card' }, [
+      el('div', { style: 'font-weight:800;font-size:18px', text: 'Join Existing Team' }),
+      el('p', { class: 'muted', style: 'font-size:13px', text: 'Enter the 8-character invitation code shared by your Owner or Admin.' }),
+      el('label', { text: 'Invitation Code' }), cIn,
+      el('button', { class: 'btn outline block mt-12', text: 'Join Team', onClick: () => actions.joinGroup(cIn.value.trim()) })
+    ])
+  ];
+}
+
+function breakdownCard(title, rows) {
+  const max = rows.length ? Math.max(...rows.map((r) => r.amount), 1) : 1;
+  return el('div', { class: 'card' }, [
+    el('div', { style: 'font-weight:800;margin-bottom:10px', text: title }),
+    !rows.length ? el('div', { class: 'muted', style: 'font-size:13px', text: 'No collections in this period.' })
+      : el('div', {}, rows.map((r) => el('div', { style: 'margin-bottom:10px' }, [
+        el('div', { style: 'display:flex;justify-content:space-between;font-size:13px' }, [
+          el('span', { text: `${r.label} (${r.count})` }),
+          el('span', { class: 'mono', style: 'font-weight:700', text: fmtInr(r.amount) })
+        ]),
+        el('div', { class: 'prog-track' }, [
+          el('div', { class: 'prog-fill', style: `width:${Math.min(100, Math.max(2, (r.amount / max) * 100))}%` })
+        ])
+      ])))
+  ]);
+}
+
+export function renderReports(ctx) {
+  const { state, actions } = ctx;
+  const period = state.reportPeriod || 'DAILY';
+  const rep = computeReport(state, period);
+  return [
+    el('div', { class: 'section-head' }, [
+      el('div', {}, [
+        el('h2', { text: 'Financial Reports' }),
+        el('div', { class: 'sub', text: `${rep.startDate} to ${rep.endDate} (IST)` })
+      ])
+    ]),
+    el('div', { class: 'chip-row mb-8' }, [
+      ['DAILY', 'Today'], ['WEEKLY', '7 Days'], ['MONTHLY', '30 Days']
+    ].map(([id, label]) => el('button', {
+      class: `chip ${period === id ? 'selected' : ''}`, text: label,
+      onClick: () => { state.reportPeriod = id; ctx.rerender(); }
+    }))),
+    el('div', { class: 'card' }, [
+      el('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px' }, [
+        el('div', {}, [
+          el('div', { class: 'muted', style: 'font-size:12px', text: 'Net Collection' }),
+          el('div', { class: 'mono', style: 'font-size:30px;font-weight:800;color:var(--tertiary)', text: fmtInr(rep.netCollection) })
+        ]),
+        el('div', { style: 'text-align:right' }, [
+          el('div', { class: 'muted', style: 'font-size:12px', text: 'Sessions' }),
+          el('div', { class: 'mono', style: 'font-size:24px;font-weight:800', text: String(rep.sessionCount) })
+        ])
+      ]),
+      kvRow('Total Billed', fmtInr(rep.totalBilled), 'mono'),
+      kvRow('Collected (Advances + Payments)', fmtInr(rep.totalCollected), 'mono'),
+      kvRow('Pending Payments', fmtInr(rep.pendingPayments), `mono ${rep.pendingPayments > 0 ? 'err' : ''}`),
+      kvRow('Discounts Given', fmtInr(rep.totalDiscounts), 'mono'),
+      kvRow('Refunds Issued', fmtInr(rep.totalRefunds), `mono ${rep.totalRefunds > 0 ? 'err' : ''}`),
+      kvRow('Expenses', fmtInr(rep.totalExpenses), 'mono')
+    ]),
+    el('div', { class: 'btn-row mb-8' }, [
+      el('button', { class: 'btn outline', text: 'Export CSV', onClick: actions.exportCsv }),
+      el('button', { class: 'btn', text: 'Excel (.xlsx)', onClick: actions.exportExcel })
+    ]),
+    breakdownCard('Payment Method Breakdown', rep.paymentMethodBreakdown),
+    breakdownCard('Toy-wise Collection', rep.toyBreakdown),
+    breakdownCard('Operator-wise Collection', rep.operatorBreakdown)
+  ];
+}
+
+function settingsTile(title, subtitle, onClick) {
+  return el('button', { class: 'settings-tile', onClick }, [
+    el('div', { class: 'st-body' }, [
+      el('div', { class: 'st-title', text: title }),
+      el('div', { class: 'st-sub', text: subtitle })
+    ]),
+    iconSvg('chevron', 20)
+  ]);
+}
+
+export function renderSettings(ctx) {
+  const { state, actions } = ctx;
+  const caps = roleCaps(state.activeGroup?.role);
+  const out = [
+    el('div', { style: 'margin:6px 0 12px' }, [
+      el('h1', { style: 'margin:0;font-size:26px;font-weight:800', text: 'Settings' }),
+      el('div', { class: 'muted', style: 'font-size:13px', text: `${state.auth?.user?.email || ''} • ${caps.role}` })
+    ])
+  ];
+
+  if (state.groups.length > 1) {
+    out.push(el('div', { class: 'mb-8' }, [
+      el('label', { text: 'Switch Business Group' }),
+      el('div', { class: 'chip-row' }, state.groups.map((g) => el('button', {
+        class: `chip ${g.id === state.groupId ? 'selected' : ''}`, text: `${g.name} (${g.role})`,
+        onClick: () => actions.selectGroup(g.id)
+      })))
+    ]));
+  }
+
+  out.push(settingsTile('Expenses Ledger', 'Track batteries, repairs, stall costs & receipts', () => actions.openSub('expenses')));
+  out.push(settingsTile('Team & Invitations', 'Roles: OWNER, ADMIN, OPERATOR, VIEWER', () => actions.openSub('team')));
+  out.push(settingsTile('Backup & Export', 'CSV, 7-sheet Excel (.xlsx), backup schedule', () => actions.openSub('backup')));
+  if (caps.canEditSettings) {
+    out.push(settingsTile('Business & Billing Rules', 'Timezone (Asia/Kolkata), default increments', () => actions.openSub('business')));
+  }
+  out.push(settingsTile('Audit History', 'Immutable financial & operational trail', () => actions.openSub('audit')));
+
+  // Appearance & Themes
+  out.push(el('div', { class: 'card' }, [
+    el('div', { style: 'font-weight:800;font-size:16px', text: 'Appearance & View' }),
+    el('label', { text: 'Mode' }),
+    el('div', { class: 'chip-row' }, [['SYSTEM', 'System'], ['LIGHT', 'Light'], ['DARK', 'Dark']].map(([id, label]) =>
+      el('button', { class: `chip ${state.theme.mode === id ? 'selected' : ''}`, text: label, onClick: () => actions.setThemeMode(id) })
+    )),
+    el('label', { text: 'Color Theme' }),
+    el('div', { class: 'swatches' }, PALETTES.map((p) => el('button', {
+      class: `swatch-btn ${state.theme.palette === p.id ? 'selected' : ''}`,
+      onClick: () => actions.setThemePalette(p.id)
+    }, [el('span', { class: 'dot', style: `background:${p.color}` }), p.label]))),
+    el('label', { text: 'Layout View (Desktop)' }),
+    el('div', { class: 'chip-row' }, [
+      el('button', { class: `chip ${!state.apkFrame ? 'selected' : ''}`, text: 'Adaptive Wide View', onClick: () => { if (state.apkFrame) actions.toggleApkFrame(); } }),
+      el('button', { class: `chip ${state.apkFrame ? 'selected' : ''}`, text: 'Mobile APK View', onClick: () => { if (!state.apkFrame) actions.toggleApkFrame(); } })
+    ])
+  ]));
+
+  // PWA + Same DB Card
+  out.push(el('div', { class: 'card primary-tint' }, [
+    el('div', { style: 'font-weight:800;font-size:15px', text: 'Same App • Same Live Database' }),
+    el('p', { style: 'font-size:12px;margin:6px 0 0', text: 'This Web PWA shares the exact same features, themes, and Supabase database as the Android APK. On iPhone Safari tap Share → Add to Home Screen; on Chrome tap Install App.' })
+  ]));
+
+  out.push(el('button', { class: 'btn outline block mt-8', text: 'Change Supabase URL / Key', onClick: actions.clearSupabaseConfig }));
+  out.push(el('button', { class: 'btn danger block mt-8', text: 'Sign Out', onClick: actions.signOut }));
+  return out;
+}
+
+export function renderExpenses(ctx) {
+  const { state, actions } = ctx;
+  const caps = roleCaps(state.activeGroup?.role);
+  const dash = computeDashboard(state);
+  const out = [
+    subTopBar('Expenses', actions.goBack, caps.canOperateSessions ? el('button', { class: 'btn sm', text: '+ Add', onClick: () => openAddExpenseModal(ctx) }) : null),
+    el('div', { class: 'card', style: 'display:flex;justify-content:space-between;align-items:center' }, [
+      el('div', {}, [
+        el('div', { class: 'muted', style: 'font-size:12px', text: "Today's Expenses" }),
+        el('div', { class: 'mono', style: 'font-size:28px;font-weight:800;color:var(--danger)', text: fmtInr(dash.todayExpenses) })
+      ]),
+      caps.canOperateSessions ? el('button', { class: 'btn sm', text: '+ Log Expense', onClick: () => openAddExpenseModal(ctx) }) : null
+    ])
+  ];
+
+  if (state.drafts.length > 0) {
+    out.push(el('div', { style: 'font-weight:800;margin:8px 0 6px', text: 'Offline Drafts (Not Yet Synced)' }));
+    state.drafts.forEach((d) => {
+      out.push(el('div', { class: 'card primary-tint compact', style: 'display:flex;justify-content:space-between;align-items:center;gap:8px' }, [
+        el('span', { style: 'font-weight:700;font-size:13px', text: `${d.category} (${fmtInr(d.amount)})` }),
+        el('div', { style: 'display:flex;gap:6px' }, [
+          state.online ? el('button', { class: 'btn sm', text: 'Sync', onClick: () => actions.retryDraft(d.id) }) : null,
+          el('button', { class: 'btn outline sm', text: 'Del', onClick: () => actions.deleteDraft(d.id) })
+        ])
+      ]));
+    });
+  }
+
+  if (!state.expenses.length) {
+    out.push(el('div', { class: 'card muted', text: 'No expenses recorded yet.' }));
+  } else {
+    state.expenses.forEach((e) => {
+      out.push(el('div', { class: 'card compact' }, [
+        el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px' }, [
+          el('div', { style: 'min-width:0;flex:1' }, [
+            el('div', { style: 'font-weight:800;font-size:15px', text: e.category }),
+            e.description ? el('div', { class: 'muted', style: 'font-size:13px', text: e.description }) : null,
+            el('div', { class: 'muted', style: 'font-size:11px', text: `${e.expense_date} • ${e.payment_method} • ${e.recorded_by_name}` })
+          ]),
+          el('span', { class: 'mono', style: 'font-weight:800;font-size:17px;color:var(--danger)', text: fmtInr(e.amount) })
+        ]),
+        e.receipt_image_url && e.receipt_image_url.startsWith('data:image/')
+          ? el('img', { class: 'receipt-thumb', src: e.receipt_image_url, alt: 'Expense receipt' }) : null
+      ]));
+    });
+  }
+  return out;
+}
+
+export function openAddExpenseModal(ctx) {
+  const { actions } = ctx;
+  const root = document.getElementById('modal-root');
+  let cat = EXPENSE_CATEGORIES[0];
+  let amount = '';
+  let desc = '';
+  let method = 'CASH';
+  let receiptData = '';
+
+  function draw() {
+    root.innerHTML = '';
+    const saveBtn = el('button', { class: 'btn', text: 'Save Expense', disabled: !(Number(amount || 0) > 0) });
+    const amtIn = el('input', {
+      type: 'number', placeholder: 'Amount (₹)', value: amount,
+      onInput: (e) => { amount = e.target.value; saveBtn.disabled = !(Number(amount || 0) > 0); }
+    });
+    const fileIn = el('input', {
+      type: 'file', accept: 'image/*',
+      onChange: (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => { receiptData = String(reader.result || '').slice(0, 350000); draw(); };
+        reader.readAsDataURL(file);
+      }
+    });
+    saveBtn.addEventListener('click', async () => {
+      if (!(Number(amount || 0) > 0)) return;
+      root.innerHTML = '';
+      await actions.addExpense({ category: cat, description: desc, amount: Number(amount), expense_date: todayKolkata(), payment_method: method, receipt_image_url: receiptData || null });
+    });
+    root.appendChild(el('div', { class: 'modal-backdrop', onClick: (e) => { if (e.target.classList.contains('modal-backdrop')) root.innerHTML = ''; } }, [
+      el('div', { class: 'modal' }, [
+        el('h2', { text: 'Record Expense' }),
+        el('div', { class: 'chip-row wrap' }, EXPENSE_CATEGORIES.map((c) => el('button', {
+          class: `chip ${cat === c ? 'selected' : ''}`, text: c, onClick: () => { cat = c; draw(); }
+        }))),
+        el('label', { text: 'Amount (₹) *' }), amtIn,
+        el('label', { text: 'Description' }),
+        el('input', { value: desc, placeholder: 'Optional description', onInput: (e) => { desc = e.target.value; } }),
+        el('label', { text: 'Payment Mode' }),
+        el('div', { class: 'chip-row' }, PAYMENT_METHODS.map((pm) => el('button', {
+          class: `chip ${method === pm.id ? 'selected' : ''}`, text: pm.label, onClick: () => { method = pm.id; draw(); }
+        }))),
+        el('label', { text: 'Attach Receipt Photo (optional)' }), fileIn,
+        receiptData ? el('img', { class: 'receipt-thumb', src: receiptData, alt: 'Receipt preview' }) : null,
+        el('div', { class: 'btn-row mt-12' }, [
+          el('button', { class: 'btn outline', text: 'Cancel', onClick: () => { root.innerHTML = ''; } }),
+          saveBtn
+        ])
+      ])
+    ]));
+  }
+  draw();
+}
+
+export function renderTeam(ctx) {
+  const { state, actions } = ctx;
+  const caps = roleCaps(state.activeGroup?.role);
+  const out = [
+    subTopBar('Team & Roles', actions.goBack, caps.canManageTeam ? el('button', { class: 'btn sm', text: '+ Invite', onClick: () => openInviteModal(ctx) }) : null),
+    el('div', { style: 'font-weight:800;font-size:17px;margin-bottom:8px', text: `Team Members (${state.members.length})` })
+  ];
+  state.members.forEach((m) => {
+    out.push(el('div', { class: 'card compact' }, [
+      el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px' }, [
+        el('div', {}, [
+          el('div', { style: 'font-weight:800', text: m.display_name || m.email }),
+          el('div', { class: 'muted', style: 'font-size:12px', text: m.email })
+        ]),
+        el('span', { class: 'pill neutral', text: m.role })
+      ]),
+      caps.role === 'OWNER' && m.role !== 'OWNER' ? el('div', { class: 'chip-row mt-8' },
+        ['ADMIN', 'OPERATOR', 'VIEWER'].map((r) => el('button', {
+          class: `chip mini ${m.role === r ? 'selected' : ''}`, text: r,
+          onClick: () => actions.updateMemberRole(m.id, r)
+        }))
+      ) : null
+    ]));
+  });
+
+  if (caps.canManageTeam) {
+    out.push(el('div', { class: 'section-head' }, [
+      el('h2', { text: 'Pending Invitations' }),
+      el('button', { class: 'btn sm', text: 'Invite', onClick: () => openInviteModal(ctx) })
+    ]));
+    if (!state.invitations.length) {
+      out.push(el('div', { class: 'card muted', text: 'No active invite codes. Generate one to add operators or viewers.' }));
+    } else {
+      state.invitations.forEach((inv) => {
+        out.push(el('div', { class: 'card compact', style: 'background:var(--surface-variant);display:flex;justify-content:space-between;align-items:center;gap:8px' }, [
+          el('div', {}, [
+            el('div', { class: 'mono', style: 'font-size:20px;font-weight:800', text: inv.invite_code }),
+            el('div', { class: 'muted', style: 'font-size:12px', text: `Role: ${inv.role}${inv.email ? ` • ${inv.email}` : ''}` })
+          ]),
+          el('button', {
+            class: 'btn outline sm', text: 'Share',
+            onClick: () => actions.shareInvite(inv)
+          })
+        ]));
+      });
+    }
+  }
+  return out;
+}
+
+export function openInviteModal(ctx) {
+  const { actions } = ctx;
+  const root = document.getElementById('modal-root');
+  let role = 'OPERATOR';
+  let email = '';
+
+  function draw() {
+    root.innerHTML = '';
+    root.appendChild(el('div', { class: 'modal-backdrop', onClick: (e) => { if (e.target.classList.contains('modal-backdrop')) root.innerHTML = ''; } }, [
+      el('div', { class: 'modal' }, [
+        el('h2', { text: 'Create Team Invitation' }),
+        el('label', { text: 'Select Role' }),
+        el('div', { class: 'chip-row' }, ['ADMIN', 'OPERATOR', 'VIEWER'].map((r) => el('button', {
+          class: `chip ${role === r ? 'selected' : ''}`, text: r, onClick: () => { role = r; draw(); }
+        }))),
+        el('label', { text: 'Email (optional)' }),
+        el('input', { type: 'email', value: email, placeholder: 'teammate@example.com', onInput: (e) => { email = e.target.value; } }),
+        el('div', { class: 'btn-row mt-12' }, [
+          el('button', { class: 'btn outline', text: 'Cancel', onClick: () => { root.innerHTML = ''; } }),
+          el('button', { class: 'btn', text: 'Generate Code', onClick: async () => { root.innerHTML = ''; await actions.createInvite(role, email.trim() || null); } })
+        ])
+      ])
+    ]));
+  }
+  draw();
+}
+
+export function renderBackup(ctx) {
+  const { state, actions } = ctx;
+  const sched = state.settings?.auto_backup_schedule || 'DAILY';
+  const out = [
+    subTopBar('Backup & Export', actions.goBack),
+    el('div', { class: 'card' }, [
+      el('div', { style: 'font-weight:800;font-size:17px', text: 'Manual Exports' }),
+      el('p', { class: 'muted', style: 'font-size:13px', text: 'Excel workbooks contain all 7 sheets: Dashboard Summary, Toy Inventory, Sessions, Payments, Expenses, Operators, and Audit History.' }),
+      el('button', { class: 'btn block mt-8', text: 'Export Complete Excel (.xlsx)', onClick: actions.exportExcel }),
+      el('button', { class: 'btn outline block mt-8', text: 'Export Complete CSV', onClick: actions.exportCsv })
+    ]),
+    el('div', { class: 'card' }, [
+      el('div', { style: 'font-weight:800;font-size:17px;margin-bottom:8px', text: 'Backup Schedule Preference' }),
+      el('div', { class: 'chip-row wrap' }, BACKUP_SCHEDULES.map((b) => el('button', {
+        class: `chip ${sched === b.id ? 'selected' : ''}`, text: b.label,
+        onClick: () => actions.setBackupSchedule(b.id)
+      })))
+    ]),
+    el('div', { style: 'font-weight:800;font-size:17px;margin:10px 0 8px', text: `Backup History (${state.backupLogs.length})` })
+  ];
+  if (!state.backupLogs.length) {
+    out.push(el('div', { class: 'card muted', text: 'No backups recorded yet.' }));
+  } else {
+    state.backupLogs.forEach((b) => out.push(el('div', { class: 'card compact' }, [
+      el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px' }, [
+        el('div', { style: 'font-weight:700;font-size:13px', text: `${b.backup_type} • ${b.file_name}` }),
+        el('span', { class: `pill ${b.status === 'SUCCESS' ? 'ok' : 'err'}`, text: b.status })
+      ]),
+      el('div', { class: 'muted', style: 'font-size:11px;margin-top:3px', text: `${fmtDateTime(b.created_at)} • ${b.destination}` })
+    ])));
+  }
+  return out;
+}
+
+export function renderBusinessSettings(ctx) {
+  const { state, actions } = ctx;
+  const base = state.settings || {
+    group_id: state.groupId,
+    business_name: state.activeGroup?.name || 'Mini Construction Zone',
+    timezone: 'Asia/Kolkata',
+    default_pricing_method: 'PER_10_MIN',
+    default_rounding_mode: 'ROUND_UP',
+    default_grace_minutes: 0,
+    default_minimum_charge: 0,
+    auto_backup_schedule: 'DAILY'
+  };
+  if (!state.bizDraft || state.bizDraft.group_id !== base.group_id) {
+    state.bizDraft = { ...base };
+  }
+  const d = state.bizDraft;
+  return [
+    subTopBar('Business Settings', actions.goBack),
+    el('div', { class: 'card' }, [
+      el('label', { text: 'Business Name' }),
+      el('input', { value: d.business_name, onInput: (e) => { d.business_name = e.target.value; } }),
+      el('div', { class: 'notice neutral', text: `Timezone: ${d.timezone || 'Asia/Kolkata'} (INR ₹)` }),
+      el('label', { text: 'Default Billing Method' }),
+      el('div', { class: 'chip-row wrap' }, PRICING_METHODS.map((pm) => el('button', {
+        class: `chip ${d.default_pricing_method === pm.id ? 'selected' : ''}`, text: pm.label,
+        onClick: () => { d.default_pricing_method = pm.id; d.default_increment_minutes = pricingIncrement(pm.id); ctx.rerender(); }
+      }))),
+      el('label', { text: 'Default Rounding Mode' }),
+      el('div', { class: 'chip-row' }, ROUNDING_MODES.map((rm) => el('button', {
+        class: `chip ${d.default_rounding_mode === rm.id ? 'selected' : ''}`, text: rm.label,
+        onClick: () => { d.default_rounding_mode = rm.id; ctx.rerender(); }
+      }))),
+      el('div', { class: 'grid-2 mt-8' }, [
+        el('div', {}, [el('label', { text: 'Default Grace (min)' }), el('input', { type: 'number', value: d.default_grace_minutes, onInput: (e) => { d.default_grace_minutes = Number(e.target.value || 0); } })]),
+        el('div', {}, [el('label', { text: 'Default Min Charge (₹)' }), el('input', { type: 'number', value: d.default_minimum_charge, onInput: (e) => { d.default_minimum_charge = Number(e.target.value || 0); } })])
+      ]),
+      el('button', { class: 'btn block mt-12', text: 'Save Settings', onClick: () => actions.saveBusinessSettings({ ...d }) })
+    ])
+  ];
+}
+
+export function renderAuditLogs(ctx) {
+  const { state, actions } = ctx;
+  const out = [subTopBar('Audit History', actions.goBack)];
+  if (!state.auditLogs.length) {
+    out.push(el('div', { class: 'card muted', text: 'No audit records yet.' }));
+  } else {
+    state.auditLogs.forEach((a) => out.push(el('div', { class: 'card compact' }, [
+      el('div', { style: 'display:flex;justify-content:space-between;gap:8px;align-items:center' }, [
+        el('span', { style: 'font-weight:800;font-size:13px;color:var(--primary)', text: a.action }),
+        el('span', { class: 'muted', style: 'font-size:11px', text: fmtDateTime(a.created_at) })
+      ]),
+      el('div', { style: 'font-size:13px;margin-top:4px', text: `${a.actor_name || 'System'} • ${a.entity_type}` })
+    ])));
+  }
+  return out;
+}
