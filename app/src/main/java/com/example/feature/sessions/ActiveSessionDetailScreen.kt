@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreTime
 import androidx.compose.material.icons.outlined.MoneyOff
 import androidx.compose.material.icons.outlined.Pause
@@ -70,7 +71,6 @@ import com.example.core.domain.SessionStatus
 import com.example.ui.MainUiState
 import com.example.ui.components.SessionStatusChip
 import com.example.ui.components.ToyCategoryIconBadge
-import com.example.ui.theme.AmberGold
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.SlateDark
 
@@ -87,7 +87,8 @@ fun ActiveSessionDetailScreen(
     onStop: (String, Double, Double, String) -> Unit,
     onStopWithPayment: (String, Double, PaymentMethod, Double, Double, String) -> Unit = { id, _, _, d, a, r -> onStop(id, d, a, r) },
     onRecordPayment: (String, Double, PaymentMethod, String) -> Unit,
-    onRecordRefund: (String, Double, PaymentMethod, String) -> Unit
+    onRecordRefund: (String, Double, PaymentMethod, String) -> Unit,
+    onUpdateDetails: (String, String, String, Int?, String) -> Unit = { _, _, _, _, _ -> }
 ) {
     BackHandler(onBack = onBack)
 
@@ -98,6 +99,7 @@ fun ActiveSessionDetailScreen(
     var showStopDialog by remember { mutableStateOf(false) }
     var showPaymentDialog by remember { mutableStateOf(false) }
     var showRefundDialog by remember { mutableStateOf(false) }
+    var showEditDetailsDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(sessionId) { onLoadEvents(sessionId) }
 
@@ -123,6 +125,16 @@ fun ActiveSessionDetailScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.cd_back))
+                    }
+                },
+                actions = {
+                    if (session != null && state.myRole.canOperateSessions) {
+                        IconButton(
+                            onClick = { showEditDetailsDialog = true },
+                            modifier = Modifier.testTag("edit_session_details_button")
+                        ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = "Edit session details")
+                        }
                     }
                 }
             )
@@ -235,7 +247,7 @@ fun ActiveSessionDetailScreen(
                             fontFamily = MonoFontFamily,
                             fontSize = 48.sp
                         ),
-                        color = if (isTimeUp) AmberGold else Color.White
+                        color = if (isTimeUp) Color(0xFFFAD2CF) else Color.White
                     )
                     Text(
                         text = (if (plannedMins > 0) "Planned: ${plannedMins}m • " else "") +
@@ -247,7 +259,7 @@ fun ActiveSessionDetailScreen(
                     Text(
                         text = MoneyUtils.formatInr(if (session.status.isLive) calc.total else MoneyUtils.bd(session.totalAmount)),
                         style = MaterialTheme.typography.headlineLarge.copy(fontFamily = MonoFontFamily),
-                        color = AmberGold
+                        color = Color(0xFF8AB4F8)
                     )
                     Text(
                         text = "Snapshot: ${MoneyUtils.formatInr(session.snapRentalRate)} / ${session.snapPricingMethod.label} (${session.snapRoundingMode.label})",
@@ -325,9 +337,32 @@ fun ActiveSessionDetailScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Bill Summary", style = MaterialTheme.typography.titleLarge)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Bill Summary", style = MaterialTheme.typography.titleLarge)
+                        if (state.myRole.canOperateSessions) {
+                            TextButton(onClick = { showEditDetailsDialog = true }) {
+                                Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Edit Details")
+                            }
+                        }
+                    }
                     KeyValRow("Customer", "${session.customerName}${if (!session.customerPhone.isNullOrBlank()) " (${session.customerPhone})" else ""}")
-                    KeyValRow("Operator", session.operatorName.ifBlank { "—" })
+                    KeyValRow("Started By", session.resolvedOperatorName(state.members))
+                    if (session.adjustmentReason.isNotBlank()) {
+                        KeyValRow("Notes", session.adjustmentReason)
+                    }
+                    if (state.myRole.canOperateSessions && session.operatorId != state.authSession?.userId) {
+                        Text(
+                            text = "Team handoff enabled: any Owner, Admin, or Operator can update details or complete this session.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     HorizontalDivider()
                     KeyValRow("Subtotal", MoneyUtils.formatInr(if (session.status.isLive) calc.subtotal else MoneyUtils.bd(session.subtotalAmount)), mono = true)
                     if (session.discountAmount > 0.0) {
@@ -506,6 +541,85 @@ fun ActiveSessionDetailScreen(
             }
         )
     }
+
+    if (showEditDetailsDialog && session != null) {
+        EditSessionDetailsDialog(
+            session = session,
+            onDismiss = { showEditDetailsDialog = false },
+            onSave = { name, phone, planned, notes ->
+                onUpdateDetails(session.id, name, phone, planned, notes)
+                showEditDetailsDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun EditSessionDetailsDialog(
+    session: RentalSession,
+    onDismiss: () -> Unit,
+    onSave: (String, String, Int?, String) -> Unit
+) {
+    var customerName by remember(session.id) { mutableStateOf(session.customerName) }
+    var customerPhone by remember(session.id) { mutableStateOf(session.customerPhone.orEmpty()) }
+    var plannedMinutes by remember(session.id) { mutableStateOf(session.plannedMinutes?.toString().orEmpty()) }
+    var notes by remember(session.id) { mutableStateOf(session.adjustmentReason) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Update Session Details") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = customerName,
+                    onValueChange = { customerName = it },
+                    label = { Text("Customer Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_session_customer_name")
+                )
+                OutlinedTextField(
+                    value = customerPhone,
+                    onValueChange = { customerPhone = it },
+                    label = { Text("Phone Number (optional)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (session.status.isLive) {
+                    OutlinedTextField(
+                        value = plannedMinutes,
+                        onValueChange = { plannedMinutes = it.filter(Char::isDigit) },
+                        label = { Text("Planned Minutes (blank = Open Play)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Notes (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val mins = plannedMinutes.toIntOrNull()?.takeIf { it > 0 }
+                    onSave(customerName.ifBlank { "Walk-in Customer" }, customerPhone, mins, notes)
+                },
+                modifier = Modifier.testTag("save_session_details_button")
+            ) { Text("Save Changes") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable

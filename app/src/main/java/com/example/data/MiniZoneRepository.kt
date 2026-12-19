@@ -242,6 +242,15 @@ class MiniZoneRepository(
         }
     }
 
+    suspend fun ensureGroupInvite(role: UserRole = UserRole.OPERATOR, regenerate: Boolean = false): Invitation {
+        requireOnline("Managing group invite code")
+        val groupId = currentGroupIdOnce() ?: throw SupabaseException("No active business group.")
+        val code = generateInviteCode()
+        return withFreshToken { session ->
+            api.getOrCreateGroupInvite(session.accessToken, groupId, session.userId, role, regenerate, code)
+        }
+    }
+
     suspend fun fetchInvitations(): List<Invitation> {
         val groupId = currentGroupIdOnce() ?: return emptyList()
         return withFreshToken { session -> api.fetchInvitations(session.accessToken, groupId) }
@@ -250,6 +259,12 @@ class MiniZoneRepository(
     suspend fun updateMemberRole(memberId: String, role: UserRole) {
         requireOnline("Changing member roles")
         withFreshToken { session -> api.updateMemberRole(session.accessToken, memberId, role) }
+        syncActiveGroup()
+    }
+
+    suspend fun updateMemberDisplayName(memberId: String, displayName: String) {
+        requireOnline("Updating member name")
+        withFreshToken { session -> api.updateMemberDisplayName(session.accessToken, memberId, displayName) }
         syncActiveGroup()
     }
 
@@ -369,6 +384,21 @@ class MiniZoneRepository(
         requireOnline("Stopping a session")
         val result = withFreshToken { session ->
             api.stopSession(session.accessToken, sessionId, discountAmount, adjustmentAmount, adjustmentReason)
+        }
+        syncActiveGroup()
+        return result
+    }
+
+    suspend fun updateSessionDetails(
+        sessionId: String,
+        customerName: String,
+        customerPhone: String?,
+        plannedMinutes: Int?,
+        notes: String
+    ): RentalSession {
+        requireOnline("Updating session details")
+        val result = withFreshToken { session ->
+            api.updateSessionDetails(session.accessToken, sessionId, customerName, customerPhone, plannedMinutes, notes)
         }
         syncActiveGroup()
         return result

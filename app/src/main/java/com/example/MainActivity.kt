@@ -335,7 +335,8 @@ private fun MiniConstructionRoot(vm: MainViewModel, state: com.example.ui.MainUi
                             onStop = vm::stopSession,
                             onStopWithPayment = vm::stopSessionWithPayment,
                             onRecordPayment = vm::recordPayment,
-                            onRecordRefund = vm::recordRefund
+                            onRecordRefund = vm::recordRefund,
+                            onUpdateDetails = vm::updateSessionDetails
                         )
                     }
                     composable(AppRoutes.EXPENSES) {
@@ -351,8 +352,10 @@ private fun MiniConstructionRoot(vm: MainViewModel, state: com.example.ui.MainUi
                         TeamScreen(
                             state = state,
                             onBack = { navController.popBackStack() },
-                            onCreateInvite = vm::createInvitation,
-                            onUpdateRole = vm::updateMemberRole
+                            onRefreshTeam = vm::refreshTeam,
+                            onEnsureInvite = vm::ensureGroupInvite,
+                            onUpdateRole = vm::updateMemberRole,
+                            onUpdateDisplayName = vm::updateMemberDisplayName
                         )
                     }
                     composable(AppRoutes.BACKUP) {

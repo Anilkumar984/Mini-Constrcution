@@ -66,7 +66,7 @@ data class MainUiState(
     val lastSyncAt: String? = null,
     val followSystemTheme: Boolean = true,
     val darkTheme: Boolean = false,
-    val themePalette: AppThemePalette = AppThemePalette.AMBER,
+    val themePalette: AppThemePalette = AppThemePalette.GOOGLE,
     val pwaUrl: String = "",
     val backupSchedule: BackupSchedule = BackupSchedule.DAILY,
     val toys: List<Toy> = emptyList(),
@@ -301,7 +301,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (chosen != null) {
                     repo.selectGroup(chosen.id)
                     val settings = repo.fetchSettings()
-                    val invites = if (chosen.myRole.canManageTeam) repo.fetchInvitations() else emptyList()
+                    val invites = if (chosen.myRole.canManageTeam) repo.fetchInvitations().take(1) else emptyList()
                     _state.update { it.copy(settings = settings, invitations = invites) }
                 }
                 _state.update { it.copy(connectionStatus = ConnectionStatus.ONLINE) }
@@ -317,7 +317,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val chosen = _state.value.activeGroup
         if (chosen != null) {
             val settings = repo.fetchSettings()
-            val invites = if (chosen.myRole.canManageTeam) repo.fetchInvitations() else emptyList()
+            val invites = if (chosen.myRole.canManageTeam) repo.fetchInvitations().take(1) else emptyList()
             _state.update { it.copy(settings = settings, invitations = invites) }
         }
         _state.update { it.copy(connectionStatus = ConnectionStatus.ONLINE, infoMessage = "All data synced.") }
@@ -337,18 +337,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(activeGroup = group) }
         repo.selectGroup(group.id)
         val settings = repo.fetchSettings()
-        val invites = if (group.myRole.canManageTeam) repo.fetchInvitations() else emptyList()
+        val invites = if (group.myRole.canManageTeam) repo.fetchInvitations().take(1) else emptyList()
         _state.update { it.copy(settings = settings, invitations = invites) }
     }
 
-    fun createInvitation(role: UserRole, email: String?) = runAction(successMessage = "Invite code generated!") {
-        repo.createInvitation(role, email)
-        val invites = repo.fetchInvitations()
-        _state.update { it.copy(invitations = invites) }
+    fun refreshTeam() {
+        viewModelScope.launch {
+            if (!_state.value.isOnline) return@launch
+            runCatching {
+                repo.syncActiveGroup()
+                val chosen = _state.value.activeGroup
+                if (chosen != null && chosen.myRole.canManageTeam) {
+                    val existing = repo.fetchInvitations()
+                    val single = if (existing.isNotEmpty()) listOf(existing.first())
+                    else listOf(repo.ensureGroupInvite(UserRole.OPERATOR, regenerate = false))
+                    _state.update { it.copy(invitations = single) }
+                }
+            }
+        }
     }
+
+    fun ensureGroupInvite(role: UserRole = UserRole.OPERATOR, regenerate: Boolean = false) = runAction(
+        successMessage = if (regenerate) "New group invite code generated!" else "Group invite code updated!"
+    ) {
+        val inv = repo.ensureGroupInvite(role, regenerate)
+        _state.update { it.copy(invitations = listOf(inv)) }
+    }
+
+    fun createInvitation(role: UserRole, email: String?) = ensureGroupInvite(role, regenerate = true)
 
     fun updateMemberRole(memberId: String, role: UserRole) = runAction(successMessage = "Role updated.") {
         repo.updateMemberRole(memberId, role)
+    }
+
+    fun updateMemberDisplayName(memberId: String, displayName: String) = runAction(successMessage = "Name updated.") {
+        repo.updateMemberDisplayName(memberId, displayName)
     }
 
     fun updateBusinessSettings(settings: BusinessSettings) = runAction(successMessage = "Business settings saved.") {
@@ -432,6 +455,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repo.recordPayment(sessionId, amount, method, "Final settlement payment")
         }
         repo.stopSession(sessionId, discount, adjustment, reason)
+        loadSessionEvents(sessionId)
+    }
+
+    fun updateSessionDetails(
+        sessionId: String,
+        customerName: String,
+        customerPhone: String,
+        plannedMinutes: Int?,
+        notes: String
+    ) = runAction(successMessage = "Session details updated!") {
+        repo.updateSessionDetails(sessionId, customerName, customerPhone.ifBlank { null }, plannedMinutes, notes)
         loadSessionEvents(sessionId)
     }
 

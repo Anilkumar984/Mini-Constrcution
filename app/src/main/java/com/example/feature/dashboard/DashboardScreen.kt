@@ -62,9 +62,7 @@ import com.example.ui.components.KpiTile
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.ToyCategoryIconBadge
 import com.example.ui.components.ToyStatusChip
-import com.example.ui.theme.AmberGold
 import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.SlateDark
 
 @Composable
 fun DashboardScreen(
@@ -164,7 +162,7 @@ fun DashboardScreen(
                     .clip(MaterialTheme.shapes.large)
                     .background(
                         Brush.linearGradient(
-                            colors = listOf(SlateDark, state.themePalette.heroAccent)
+                            colors = listOf(state.themePalette.heroStart, state.themePalette.heroAccent)
                         )
                     )
                     .padding(20.dp)
@@ -179,7 +177,7 @@ fun DashboardScreen(
                             Text(
                                 text = "TODAY'S NET COLLECTION",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = AmberGold,
+                                color = Color.White.copy(alpha = 0.85f),
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(Modifier.height(4.dp))
@@ -193,7 +191,7 @@ fun DashboardScreen(
                             )
                         }
                         Surface(
-                            color = AmberGold.copy(alpha = 0.18f),
+                            color = Color.White.copy(alpha = 0.18f),
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Column(
@@ -203,12 +201,12 @@ fun DashboardScreen(
                                 Text(
                                     text = "${dash.activeSessions}",
                                     style = MaterialTheme.typography.titleLarge.copy(fontFamily = MonoFontFamily),
-                                    color = AmberGold
+                                    color = Color.White
                                 )
                                 Text(
                                     text = "LIVE",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.85f)
+                                    color = Color.White.copy(alpha = 0.88f)
                                 )
                             }
                         }
@@ -227,8 +225,8 @@ fun DashboardScreen(
                         Button(
                             onClick = { onStartSession(null) },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = AmberGold,
-                                contentColor = SlateDark
+                                containerColor = Color.White,
+                                contentColor = state.themePalette.heroStart
                             ),
                             shape = MaterialTheme.shapes.medium,
                             modifier = Modifier
@@ -480,9 +478,9 @@ private fun ToyLiveStatusCard(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                             Text(
-                                text = "By ${liveSession.operatorName.ifBlank { "Operator" }}",
+                                text = "Started by ${liveSession.resolvedOperatorName(state.members)}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {

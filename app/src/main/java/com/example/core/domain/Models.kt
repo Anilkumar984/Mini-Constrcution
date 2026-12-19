@@ -3,8 +3,11 @@ package com.example.core.domain
 import java.math.BigDecimal
 import java.time.LocalDate
 
-enum class UserRole {
-    OWNER, ADMIN, OPERATOR, VIEWER;
+enum class UserRole(val displayLabel: String, val description: String) {
+    OWNER("Owner", "Full access: business settings, roles, refunds & exports"),
+    ADMIN("Admin", "Manage toys, team invites, refunds, sessions & reports"),
+    OPERATOR("Operator", "Start, update, pause, extend & complete any session"),
+    VIEWER("Viewer", "View live timers, reports & team status (read-only)");
 
     val canManageToys: Boolean get() = this == OWNER || this == ADMIN
     val canOperateSessions: Boolean get() = this == OWNER || this == ADMIN || this == OPERATOR
@@ -132,7 +135,15 @@ data class GroupMember(
     val email: String,
     val isActive: Boolean,
     val joinedAt: String
-)
+) {
+    val resolvedName: String
+        get() {
+            val clean = displayName.trim()
+            if (clean.isNotEmpty() && !clean.equals("Operator", ignoreCase = true)) return clean
+            val prefix = email.substringBefore('@').trim()
+            return if (prefix.isNotEmpty()) prefix.replaceFirstChar { it.uppercase() } else "Team Member"
+        }
+}
 
 data class Invitation(
     val id: String,
@@ -212,7 +223,13 @@ data class RentalSession(
     val refundedAmount: Double,
     val balanceAmount: Double,
     val idempotencyKey: String
-)
+) {
+    fun resolvedOperatorName(members: List<GroupMember>): String {
+        val raw = operatorName.trim()
+        if (raw.isNotEmpty() && !raw.equals("Operator", ignoreCase = true)) return raw
+        return members.firstOrNull { it.userId == operatorId }?.resolvedName ?: "Team Member"
+    }
+}
 
 data class SessionEvent(
     val id: String,

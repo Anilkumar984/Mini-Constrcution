@@ -10,23 +10,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-enum class AppThemePalette(val label: String, val swatch: Color, val heroAccent: Color) {
-    AMBER("Amber", Color(0xFFFFB703), Color(0xFF2D3A47)),
-    OCEAN("Ocean", Color(0xFF1E88E5), Color(0xFF132D46)),
-    EMERALD("Emerald", Color(0xFF159E6E), Color(0xFF14352A)),
-    SUNSET("Sunset", Color(0xFFEA580C), Color(0xFF3C2017));
+enum class AppThemePalette(
+    val label: String,
+    val swatch: Color,
+    val heroStart: Color,
+    val heroAccent: Color
+) {
+    GOOGLE("Google Blue", Color(0xFF1A73E8), Color(0xFF174EA6), Color(0xFF1A73E8)),
+    OCEAN("Royal Blue", Color(0xFF0B57D0), Color(0xFF0842A0), Color(0xFF0B57D0)),
+    EMERALD("Green", Color(0xFF188038), Color(0xFF0F5C2A), Color(0xFF188038)),
+    SUNSET("Coral", Color(0xFFD94A1F), Color(0xFF9A2F10), Color(0xFFD94A1F));
 
     companion object {
         fun from(raw: String?): AppThemePalette =
-            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: AMBER
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: GOOGLE
     }
 }
 
-private val AmberLight = lightColorScheme(
-    primary = AmberPrimaryLight,
+private val GoogleLight = lightColorScheme(
+    primary = GoogleBlue,
     onPrimary = Color.White,
-    primaryContainer = AmberContainerLight,
-    onPrimaryContainer = OnAmberContainerLight,
+    primaryContainer = GoogleBlueContainerLight,
+    onPrimaryContainer = GoogleBlueDeep,
     secondary = SlateDark,
     onSecondary = Color.White,
     secondaryContainer = SlateContainerLight,
@@ -39,41 +44,41 @@ private val AmberLight = lightColorScheme(
     onError = Color.White,
     errorContainer = HazardContainerLight,
     onErrorContainer = OnHazardContainerLight,
-    background = WarmSandBg,
+    background = GoogleBgLight,
     onBackground = SlateDark,
-    surface = WarmSandSurface,
+    surface = GoogleSurfaceLight,
     onSurface = SlateDark,
-    surfaceVariant = WarmSandVariant,
+    surfaceVariant = GoogleVariantLight,
     onSurfaceVariant = SlateMid,
-    outline = WarmSandOutline,
-    outlineVariant = Color(0xFFEAE3D7)
+    outline = GoogleOutlineLight,
+    outlineVariant = GoogleOutlineVariantLight
 )
 
-private val AmberDark = darkColorScheme(
-    primary = AmberPrimaryDark,
-    onPrimary = OnAmberPrimaryDark,
-    primaryContainer = AmberContainerDark,
-    onPrimaryContainer = OnAmberContainerDark,
+private val GoogleDark = darkColorScheme(
+    primary = GoogleBlueDark,
+    onPrimary = Color(0xFF041E49),
+    primaryContainer = GoogleBlueContainerDark,
+    onPrimaryContainer = GoogleBlueOnContainerDark,
     secondary = SlateSecondaryDark,
     onSecondary = SlateDark,
     secondaryContainer = SlateContainerDark,
     onSecondaryContainer = OnSlateContainerDark,
     tertiary = EmeraldDark,
-    onTertiary = Color(0xFF002113),
+    onTertiary = Color(0xFF04391A),
     tertiaryContainer = EmeraldContainerDark,
     onTertiaryContainer = OnEmeraldContainerDark,
     error = HazardDark,
     onError = Color(0xFF490005),
     errorContainer = HazardContainerDark,
-    onErrorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFFFAD2CF),
     background = AsphaltBg,
-    onBackground = Color(0xFFECEFF1),
+    onBackground = Color(0xFFE8EAED),
     surface = AsphaltSurface,
-    onSurface = Color(0xFFECEFF1),
+    onSurface = Color(0xFFE8EAED),
     surfaceVariant = AsphaltVariant,
-    onSurfaceVariant = Color(0xFFB0BEC5),
+    onSurfaceVariant = Color(0xFF9AA0A6),
     outline = AsphaltOutline,
-    outlineVariant = Color(0xFF28303A)
+    outlineVariant = Color(0xFF303134)
 )
 
 private val OceanLight = lightColorScheme(
@@ -113,13 +118,13 @@ private val OceanDark = darkColorScheme(
     secondaryContainer = Color(0xFF1E2E3F),
     onSecondaryContainer = OnSlateContainerDark,
     tertiary = EmeraldDark,
-    onTertiary = Color(0xFF002113),
+    onTertiary = Color(0xFF04391A),
     tertiaryContainer = EmeraldContainerDark,
     onTertiaryContainer = OnEmeraldContainerDark,
     error = HazardDark,
     onError = Color(0xFF490005),
     errorContainer = HazardContainerDark,
-    onErrorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFFFAD2CF),
     background = Color(0xFF0F151C),
     onBackground = Color(0xFFECF3FA),
     surface = Color(0xFF161F29),
@@ -137,12 +142,12 @@ private val EmeraldLight = lightColorScheme(
     onPrimaryContainer = OnForestContainerLight,
     secondary = Color(0xFF1F3B31),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFDFEDE7),
-    onSecondaryContainer = Color(0xFF142E24),
-    tertiary = Color(0xFFB36B00),
+    secondaryContainer = Color(0xFFE7F3EA),
+    onSecondaryContainer = Color(0xFF0D5223),
+    tertiary = GoogleBlue,
     onTertiary = Color.White,
-    tertiaryContainer = AmberContainerLight,
-    onTertiaryContainer = OnAmberContainerLight,
+    tertiaryContainer = GoogleBlueContainerLight,
+    onTertiaryContainer = GoogleBlueDeep,
     error = HazardRed,
     onError = Color.White,
     errorContainer = HazardContainerLight,
@@ -166,14 +171,14 @@ private val EmeraldDarkScheme = darkColorScheme(
     onSecondary = Color(0xFF0E2B20),
     secondaryContainer = Color(0xFF1E362C),
     onSecondaryContainer = Color(0xFFD0EDE0),
-    tertiary = AmberPrimaryDark,
-    onTertiary = OnAmberPrimaryDark,
-    tertiaryContainer = AmberContainerDark,
-    onTertiaryContainer = OnAmberContainerDark,
+    tertiary = GoogleBlueDark,
+    onTertiary = Color(0xFF041E49),
+    tertiaryContainer = GoogleBlueContainerDark,
+    onTertiaryContainer = GoogleBlueOnContainerDark,
     error = HazardDark,
     onError = Color(0xFF490005),
     errorContainer = HazardContainerDark,
-    onErrorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFFFAD2CF),
     background = Color(0xFF0F1714),
     onBackground = Color(0xFFEAF5F0),
     surface = Color(0xFF16211D),
@@ -191,7 +196,7 @@ private val SunsetLight = lightColorScheme(
     onPrimaryContainer = OnSunsetContainerLight,
     secondary = Color(0xFF3B2822),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFEFE4DF),
+    secondaryContainer = Color(0xFFF4ECE8),
     onSecondaryContainer = Color(0xFF2D1B16),
     tertiary = EmeraldSafe,
     onTertiary = Color.White,
@@ -206,7 +211,7 @@ private val SunsetLight = lightColorScheme(
     surface = Color.White,
     onSurface = SlateDark,
     surfaceVariant = SunsetVariantLight,
-    onSurfaceVariant = Color(0xFF534039),
+    onSurfaceVariant = Color(0xFF5F504B),
     outline = SunsetOutlineLight,
     outlineVariant = Color(0xFFECDBD3)
 )
@@ -221,13 +226,13 @@ private val SunsetDark = darkColorScheme(
     secondaryContainer = Color(0xFF3C2922),
     onSecondaryContainer = Color(0xFFF3DDD4),
     tertiary = EmeraldDark,
-    onTertiary = Color(0xFF002113),
+    onTertiary = Color(0xFF04391A),
     tertiaryContainer = EmeraldContainerDark,
     onTertiaryContainer = OnEmeraldContainerDark,
     error = HazardDark,
     onError = Color(0xFF490005),
     errorContainer = HazardContainerDark,
-    onErrorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFFFAD2CF),
     background = Color(0xFF181210),
     onBackground = Color(0xFFF7ECE7),
     surface = Color(0xFF211A17),
@@ -240,19 +245,19 @@ private val SunsetDark = darkColorScheme(
 
 val AppShapes = Shapes(
     small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(26.dp)
 )
 
 @Composable
 fun MiniConstructionTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    palette: AppThemePalette = AppThemePalette.AMBER,
+    palette: AppThemePalette = AppThemePalette.GOOGLE,
     content: @Composable () -> Unit
 ) {
     val scheme = when (palette) {
-        AppThemePalette.AMBER -> if (darkTheme) AmberDark else AmberLight
+        AppThemePalette.GOOGLE -> if (darkTheme) GoogleDark else GoogleLight
         AppThemePalette.OCEAN -> if (darkTheme) OceanDark else OceanLight
         AppThemePalette.EMERALD -> if (darkTheme) EmeraldDarkScheme else EmeraldLight
         AppThemePalette.SUNSET -> if (darkTheme) SunsetDark else SunsetLight

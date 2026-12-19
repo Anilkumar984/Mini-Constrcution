@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mcz-pwa-v2';
+const CACHE_NAME = 'mcz-pwa-v4';
 const STATIC_ASSETS = [
   './',
   './index.html',

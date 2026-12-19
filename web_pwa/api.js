@@ -146,6 +146,52 @@ export const insertExpense = (cfg, token, exp) =>
 export const insertInvitation = (cfg, token, row) =>
   apiRequest(cfg, '/rest/v1/invitations', { method: 'POST', token, body: row, prefer: 'return=representation' });
 
+export async function getOrCreateGroupInvite(cfg, token, groupId, userId, role, regenerate, fallbackCode) {
+  try {
+    return await callRpc(cfg, token, 'get_or_create_group_invite', {
+      p_group_id: groupId,
+      p_role: role || 'OPERATOR',
+      p_regenerate: Boolean(regenerate)
+    });
+  } catch {
+    if (!regenerate) {
+      const existing = await apiRequest(
+        cfg,
+        `/rest/v1/invitations?group_id=eq.${encodeURIComponent(groupId)}&accepted_at=is.null&order=created_at.desc&limit=1`,
+        { token }
+      ).catch(() => []);
+      if (existing?.[0]) return existing[0];
+    }
+    await apiRequest(
+      cfg,
+      `/rest/v1/invitations?group_id=eq.${encodeURIComponent(groupId)}&accepted_at=is.null`,
+      { method: 'DELETE', token }
+    ).catch(() => {});
+    const created = await insertInvitation(cfg, token, {
+      group_id: groupId,
+      invited_by: userId,
+      role: role || 'OPERATOR',
+      invite_code: fallbackCode
+    });
+    return Array.isArray(created) ? created[0] : created;
+  }
+}
+
+export const updateMemberDisplayName = (cfg, token, memberId, displayName) =>
+  callRpc(cfg, token, 'update_member_display_name', {
+    p_member_id: memberId,
+    p_display_name: displayName.trim()
+  });
+
+export const updateSessionDetails = (cfg, token, sessionId, details) =>
+  callRpc(cfg, token, 'update_rental_session_details', {
+    p_session_id: sessionId,
+    p_customer_name: (details.customer_name || '').trim() || 'Walk-in Customer',
+    p_customer_phone: (details.customer_phone || '').trim() || null,
+    p_planned_minutes: details.planned_minutes ? Number(details.planned_minutes) : null,
+    p_notes: (details.notes || '').trim()
+  });
+
 export const patchMemberRole = (cfg, token, memberId, role) =>
   apiRequest(cfg, `/rest/v1/group_members?id=eq.${encodeURIComponent(memberId)}`, {
     method: 'PATCH', token, body: { role }

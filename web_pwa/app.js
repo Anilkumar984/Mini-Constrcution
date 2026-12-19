@@ -1,12 +1,12 @@
 // Mini Construction Zone — Full-Parity Companion Web PWA
 import {
-  callRpc, insertBackupLog, insertExpense, insertInvitation, loadGroupSnapshot, loadGroups,
+  callRpc, getOrCreateGroupInvite, insertBackupLog, insertExpense, loadGroupSnapshot, loadGroups,
   loadSessionEvents, patchBusinessSettings, patchMemberRole, refreshSession, sendPasswordReset,
-  setToyStatus, signIn, signOut, signUp, upsertToy
+  setToyStatus, signIn, signOut, signUp, updateMemberDisplayName, updateSessionDetails, upsertToy
 } from './api.js';
 import { downloadCsvExport, downloadExcelExport } from './export.js';
 import {
-  calculateBill, el, generateInviteCode, iconSvg, isLiveStatus, playBeep, todayKolkata, vehicleBadge
+  calculateBill, el, generateInviteCode, iconSvg, isLiveStatus, playBeep, roleCaps, roleLabel, todayKolkata, vehicleBadge
 } from './utils.js';
 import {
   renderAuditLogs, renderAuth, renderBackup, renderBusinessSettings, renderExpenses,
@@ -37,7 +37,7 @@ const saveJson = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 const state = {
   cfg: loadJson(LS_CFG, null),
   auth: loadJson(LS_AUTH, null),
-  theme: loadJson(LS_THEME, { palette: 'AMBER', mode: 'SYSTEM' }),
+  theme: loadJson(LS_THEME, { palette: 'GOOGLE', mode: 'SYSTEM' }),
   apkFrame: loadJson(LS_FRAME, false),
   groupId: localStorage.getItem(LS_GROUP) || '',
   groups: [],
@@ -85,12 +85,14 @@ function applyTheme() {
   const pref = state.theme.mode || 'SYSTEM';
   const sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
   const effective = pref === 'SYSTEM' ? (sysDark ? 'DARK' : 'LIGHT') : pref;
-  document.documentElement.dataset.palette = state.theme.palette || 'AMBER';
+  const palette = (!state.theme.palette || state.theme.palette === 'AMBER') ? 'GOOGLE' : state.theme.palette;
+  state.theme.palette = palette;
+  document.documentElement.dataset.palette = palette;
   document.documentElement.dataset.mode = effective;
   document.body.classList.toggle('apk-frame', Boolean(state.apkFrame));
-  const themeColors = { AMBER: '#FFB703', OCEAN: '#1E88E5', EMERALD: '#159E6E', SUNSET: '#EA580C' };
+  const themeColors = { GOOGLE: '#1A73E8', OCEAN: '#0B57D0', EMERALD: '#188038', SUNSET: '#D94A1F' };
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', themeColors[state.theme.palette] || '#FFB703');
+  if (meta) meta.setAttribute('content', themeColors[palette] || '#1A73E8');
 }
 
 function setBusy(v) {
@@ -160,6 +162,7 @@ async function syncGroupsAndData() {
     state.activeGroup = groups.find((g) => g.id === state.groupId) || null;
     if (state.activeGroup) {
       const snap = await withToken((t) => loadGroupSnapshot(state.cfg, t, state.activeGroup.id));
+      snap.invitations = (snap.invitations || []).slice(0, 1);
       Object.assign(state, snap);
     }
   } catch (err) {
@@ -286,6 +289,7 @@ const actions = {
     state.route = route;
     history.pushState({ route }, '', `#${route}`);
     rerender();
+    if (route === 'team') actions.refreshTeam();
   },
   goBack: () => {
     state.route = state.history.pop() || 'home';
@@ -380,6 +384,15 @@ const actions = {
       await syncGroupsAndData();
     } catch (e) { toast(e.message); } finally { setBusy(false); }
   },
+  updateSessionDetails: async (sid, details) => {
+    try {
+      setBusy(true);
+      await withToken((t) => updateSessionDetails(state.cfg, t, sid, details));
+      toast('Session details updated!');
+      await syncGroupsAndData();
+      state.sessionEvents = await withToken((t) => loadSessionEvents(state.cfg, t, sid)).catch(() => state.sessionEvents);
+    } catch (e) { toast(e.message); } finally { setBusy(false); }
+  },
   recordPayment: async (sid, amount, method, note) => {
     try {
       setBusy(true);
@@ -461,19 +474,32 @@ const actions = {
     saveJson(LS_DRAFTS, state.drafts);
     rerender();
   },
-  createInvite: async (role, email) => {
+  refreshTeam: async () => {
+    if (!state.cfg || !state.auth || !state.activeGroup || !navigator.onLine) return;
+    try {
+      await syncGroupsAndData();
+      const caps = roleCaps(state.activeGroup.role);
+      if (caps.canManageTeam && !state.invitations.length) {
+        const inv = await withToken((t) => getOrCreateGroupInvite(state.cfg, t, state.activeGroup.id, state.auth.user.id, 'OPERATOR', false, generateInviteCode()));
+        if (inv) { state.invitations = [inv]; rerender(); }
+      }
+    } catch { /* ignore */ }
+  },
+  ensureGroupInvite: async (role = 'OPERATOR', regenerate = false) => {
     try {
       setBusy(true);
       const code = generateInviteCode();
-      await withToken((t) => insertInvitation(state.cfg, t, {
-        group_id: state.activeGroup.id, invited_by: state.auth.user.id, role, email, invite_code: code
-      }));
-      toast(`Invite code created: ${code}`);
-      await syncGroupsAndData();
+      const inv = await withToken((t) => getOrCreateGroupInvite(state.cfg, t, state.activeGroup.id, state.auth.user.id, role, regenerate, code));
+      state.invitations = inv ? [inv] : [];
+      state.inviteRolePref = role;
+      toast(regenerate ? `New group invite code: ${inv.invite_code}` : 'Group invite code updated!');
     } catch (e) { toast(e.message); } finally { setBusy(false); }
   },
+  copyInvite: async (inv) => {
+    try { await navigator.clipboard.writeText(inv.invite_code); toast(`Copied ${inv.invite_code}`); } catch { toast(inv.invite_code); }
+  },
   shareInvite: async (inv) => {
-    const text = `Join ${state.activeGroup?.name || 'Mini Construction Zone'} as ${inv.role}. Invite code: ${inv.invite_code}`;
+    const text = `Join ${state.activeGroup?.name || 'Mini Construction Zone'} as ${roleLabel(inv.role)}. Group invite code: ${inv.invite_code}`;
     if (navigator.share) {
       try { await navigator.share({ title: 'Team Invite', text }); return; } catch { /* fallback */ }
     }
@@ -483,7 +509,15 @@ const actions = {
     try {
       setBusy(true);
       await withToken((t) => patchMemberRole(state.cfg, t, memberId, role));
-      toast(`Role updated to ${role}`);
+      toast(`Role updated to ${roleLabel(role)}`);
+      await syncGroupsAndData();
+    } catch (e) { toast(e.message); } finally { setBusy(false); }
+  },
+  updateMemberDisplayName: async (memberId, displayName) => {
+    try {
+      setBusy(true);
+      await withToken((t) => updateMemberDisplayName(state.cfg, t, memberId, displayName));
+      toast('Name updated!');
       await syncGroupsAndData();
     } catch (e) { toast(e.message); } finally { setBusy(false); }
   },

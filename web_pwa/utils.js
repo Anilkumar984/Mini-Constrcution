@@ -1,10 +1,10 @@
 // Shared constants, BillingEngine math, IST formatters, Role helpers, Icons & safe DOM builder
 
 export const PALETTES = [
-  { id: 'AMBER', label: 'Amber', color: '#FFB703' },
-  { id: 'OCEAN', label: 'Ocean', color: '#1E88E5' },
-  { id: 'EMERALD', label: 'Emerald', color: '#159E6E' },
-  { id: 'SUNSET', label: 'Sunset', color: '#EA580C' }
+  { id: 'GOOGLE', label: 'Google Blue', color: '#1A73E8' },
+  { id: 'OCEAN', label: 'Royal Blue', color: '#0B57D0' },
+  { id: 'EMERALD', label: 'Green', color: '#188038' },
+  { id: 'SUNSET', label: 'Coral', color: '#D94A1F' }
 ];
 
 export const PRICING_METHODS = [
@@ -36,10 +36,42 @@ export const PAYMENT_METHODS = [
   { id: 'OTHER', label: 'Other' }
 ];
 
+export const ROLE_META = {
+  OWNER: { label: 'Owner', order: 0, desc: 'Full access: business settings, roles, refunds & exports' },
+  ADMIN: { label: 'Admin', order: 1, desc: 'Manage toys, team invites, refunds, sessions & reports' },
+  OPERATOR: { label: 'Operator', order: 2, desc: 'Start, update, pause, extend & complete any session' },
+  VIEWER: { label: 'Viewer', order: 3, desc: 'View live timers, reports & team status (read-only)' }
+};
+
+export function roleLabel(role = 'VIEWER') {
+  const r = String(role || 'VIEWER').toUpperCase();
+  return ROLE_META[r]?.label || r;
+}
+
+export function roleDescription(role = 'VIEWER') {
+  const r = String(role || 'VIEWER').toUpperCase();
+  return ROLE_META[r]?.desc || '';
+}
+
+export function memberName(m) {
+  const clean = String(m?.display_name || '').trim();
+  if (clean && clean.toLowerCase() !== 'operator') return clean;
+  const prefix = String(m?.email || '').split('@')[0].trim();
+  return prefix ? prefix.charAt(0).toUpperCase() + prefix.slice(1) : 'Team Member';
+}
+
+export function sessionOperatorName(s, members = []) {
+  const raw = String(s?.operator_name || '').trim();
+  if (raw && raw.toLowerCase() !== 'operator') return raw;
+  const found = (members || []).find((m) => m.user_id === s?.operator_id);
+  return found ? memberName(found) : 'Team Member';
+}
+
 export function roleCaps(role = 'VIEWER') {
   const r = String(role || 'VIEWER').toUpperCase();
   return {
     role: r,
+    label: roleLabel(r),
     canManageToys: r === 'OWNER' || r === 'ADMIN',
     canOperateSessions: r === 'OWNER' || r === 'ADMIN' || r === 'OPERATOR',
     canRecordPayments: r === 'OWNER' || r === 'ADMIN' || r === 'OPERATOR',

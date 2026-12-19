@@ -48,7 +48,6 @@ import com.example.core.domain.Toy
 import com.example.core.domain.ToyStatus
 import com.example.ui.MainUiState
 import com.example.ui.components.ToyCategoryIconBadge
-import com.example.ui.theme.AmberGold
 import com.example.ui.theme.MonoFontFamily
 import java.time.Instant
 
@@ -148,6 +147,7 @@ fun CentralTimerBoard(
                                 ShortToyTimerTile(
                                     toy = toy,
                                     liveSession = liveSession,
+                                    startedByName = liveSession?.resolvedOperatorName(state.members),
                                     now = state.nowInstant,
                                     onClick = { onToyTap(toy, liveSession) },
                                     onExtend = if (liveSession != null && onExtendSession != null) {
@@ -182,6 +182,7 @@ fun getToyCategoryDrawable(category: String): Int {
 private fun ShortToyTimerTile(
     toy: Toy,
     liveSession: RentalSession?,
+    startedByName: String?,
     now: Instant,
     onClick: () -> Unit,
     onExtend: ((Int) -> Unit)? = null,
@@ -329,6 +330,15 @@ private fun ShortToyTimerTile(
                     text = subText,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (!startedByName.isNullOrBlank()) {
+                Text(
+                    text = "By $startedByName",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

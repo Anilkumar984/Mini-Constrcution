@@ -226,6 +226,34 @@ class SupabaseClient(
         return parseInvitation(JSONArray(raw).getJSONObject(0))
     }
 
+    suspend fun getOrCreateGroupInvite(
+        token: String,
+        groupId: String,
+        invitedBy: String,
+        role: UserRole,
+        regenerate: Boolean,
+        fallbackCode: String
+    ): Invitation {
+        return try {
+            val payload = JSONObject()
+                .put("p_group_id", groupId)
+                .put("p_role", role.name)
+                .put("p_regenerate", regenerate)
+            val raw = execute("POST", "/rest/v1/rpc/get_or_create_group_invite", token = token, body = payload.toString())
+            parseInvitation(JSONObject(raw))
+        } catch (_: SupabaseException) {
+            // Fallback when migration 003 hasn't been applied yet: keep only one active invite row
+            if (!regenerate) {
+                val existing = fetchInvitations(token, groupId).firstOrNull()
+                if (existing != null) return existing
+            }
+            runCatching {
+                execute("DELETE", "/rest/v1/invitations?group_id=eq.${enc(groupId)}&accepted_at=is.null", token = token)
+            }
+            createInvitation(token, groupId, invitedBy, role, null, fallbackCode)
+        }
+    }
+
     suspend fun fetchInvitations(token: String, groupId: String): List<Invitation> {
         val raw = execute(
             "GET",
@@ -249,6 +277,13 @@ class SupabaseClient(
     suspend fun updateMemberRole(token: String, memberId: String, role: UserRole) {
         val payload = JSONObject().put("role", role.name)
         execute("PATCH", "/rest/v1/group_members?id=eq.${enc(memberId)}", token = token, body = payload.toString())
+    }
+
+    suspend fun updateMemberDisplayName(token: String, memberId: String, displayName: String) {
+        val payload = JSONObject()
+            .put("p_member_id", memberId)
+            .put("p_display_name", displayName.trim())
+        execute("POST", "/rest/v1/rpc/update_member_display_name", token = token, body = payload.toString())
     }
 
     suspend fun fetchSettings(token: String, groupId: String): BusinessSettings? {
@@ -414,6 +449,24 @@ class SupabaseClient(
             .put("p_adjustment_amount", adjustmentAmount)
             .put("p_adjustment_reason", adjustmentReason.trim())
         val raw = execute("POST", "/rest/v1/rpc/stop_rental_session", token = token, body = payload.toString())
+        return parseSession(JSONObject(raw))
+    }
+
+    suspend fun updateSessionDetails(
+        token: String,
+        sessionId: String,
+        customerName: String,
+        customerPhone: String?,
+        plannedMinutes: Int?,
+        notes: String
+    ): RentalSession {
+        val payload = JSONObject()
+            .put("p_session_id", sessionId)
+            .put("p_customer_name", customerName.trim())
+            .put("p_customer_phone", customerPhone?.trim()?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+            .put("p_planned_minutes", plannedMinutes ?: JSONObject.NULL)
+            .put("p_notes", notes.trim())
+        val raw = execute("POST", "/rest/v1/rpc/update_rental_session_details", token = token, body = payload.toString())
         return parseSession(JSONObject(raw))
     }
 

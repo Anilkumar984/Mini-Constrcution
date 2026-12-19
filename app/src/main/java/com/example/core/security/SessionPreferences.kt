@@ -50,7 +50,7 @@ class SessionPreferences(private val context: Context) {
     val activeGroupId: Flow<String?> = context.zoneDataStore.data.map { it[Keys.ACTIVE_GROUP_ID] }
     val darkTheme: Flow<Boolean> = context.zoneDataStore.data.map { it[Keys.DARK_THEME] ?: false }
     val followSystemTheme: Flow<Boolean> = context.zoneDataStore.data.map { it[Keys.FOLLOW_SYSTEM_THEME] ?: true }
-    val themePalette: Flow<String> = context.zoneDataStore.data.map { it[Keys.THEME_PALETTE] ?: "AMBER" }
+    val themePalette: Flow<String> = context.zoneDataStore.data.map { it[Keys.THEME_PALETTE] ?: "GOOGLE" }
     val backupSchedule: Flow<BackupSchedule> = context.zoneDataStore.data.map {
         BackupSchedule.from(it[Keys.BACKUP_SCHEDULE])
     }

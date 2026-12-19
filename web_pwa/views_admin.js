@@ -1,7 +1,8 @@
 // Setup, Auth, Group Onboarding, Reports, Settings, Expenses, Team, Backup, Business Rules & Audit Logs
 import {
-  BACKUP_SCHEDULES, EXPENSE_CATEGORIES, PALETTES, PAYMENT_METHODS, PRICING_METHODS, ROUNDING_MODES,
-  computeDashboard, computeReport, el, fmtDateTime, fmtInr, iconSvg, pricingIncrement, roleCaps, todayKolkata, vehicleBadge
+  BACKUP_SCHEDULES, EXPENSE_CATEGORIES, PALETTES, PAYMENT_METHODS, PRICING_METHODS, ROLE_META, ROUNDING_MODES,
+  computeDashboard, computeReport, el, fmtDateTime, fmtInr, iconSvg, memberName, pricingIncrement, roleCaps,
+  roleDescription, roleLabel, todayKolkata, vehicleBadge
 } from './utils.js';
 
 function subTopBar(title, onBack, trailing = null) {
@@ -361,78 +362,113 @@ export function openAddExpenseModal(ctx) {
 export function renderTeam(ctx) {
   const { state, actions } = ctx;
   const caps = roleCaps(state.activeGroup?.role);
-  const out = [
-    subTopBar('Team & Roles', actions.goBack, caps.canManageTeam ? el('button', { class: 'btn sm', text: '+ Invite', onClick: () => openInviteModal(ctx) }) : null),
-    el('div', { style: 'font-weight:800;font-size:17px;margin-bottom:8px', text: `Team Members (${state.members.length})` })
-  ];
-  state.members.forEach((m) => {
-    out.push(el('div', { class: 'card compact' }, [
-      el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:8px' }, [
-        el('div', {}, [
-          el('div', { style: 'font-weight:800', text: m.display_name || m.email }),
-          el('div', { class: 'muted', style: 'font-size:12px', text: m.email })
-        ]),
-        el('span', { class: 'pill neutral', text: m.role })
-      ]),
-      caps.role === 'OWNER' && m.role !== 'OWNER' ? el('div', { class: 'chip-row mt-8' },
-        ['ADMIN', 'OPERATOR', 'VIEWER'].map((r) => el('button', {
-          class: `chip mini ${m.role === r ? 'selected' : ''}`, text: r,
-          onClick: () => actions.updateMemberRole(m.id, r)
-        }))
-      ) : null
-    ]));
+  const myUid = state.auth?.user?.id;
+  const sorted = [...(state.members || [])].sort((a, b) => {
+    const oa = ROLE_META[a.role]?.order ?? 9;
+    const ob = ROLE_META[b.role]?.order ?? 9;
+    return oa !== ob ? oa - ob : memberName(a).localeCompare(memberName(b));
   });
+  const activeInvite = state.invitations?.[0] || null;
+  const invRole = state.inviteRolePref || activeInvite?.role || 'OPERATOR';
 
-  if (caps.canManageTeam) {
-    out.push(el('div', { class: 'section-head' }, [
-      el('h2', { text: 'Pending Invitations' }),
-      el('button', { class: 'btn sm', text: 'Invite', onClick: () => openInviteModal(ctx) })
-    ]));
-    if (!state.invitations.length) {
-      out.push(el('div', { class: 'card muted', text: 'No active invite codes. Generate one to add operators or viewers.' }));
-    } else {
-      state.invitations.forEach((inv) => {
-        out.push(el('div', { class: 'card compact', style: 'background:var(--surface-variant);display:flex;justify-content:space-between;align-items:center;gap:8px' }, [
-          el('div', {}, [
-            el('div', { class: 'mono', style: 'font-size:20px;font-weight:800', text: inv.invite_code }),
-            el('div', { class: 'muted', style: 'font-size:12px', text: `Role: ${inv.role}${inv.email ? ` • ${inv.email}` : ''}` })
+  const out = [
+    subTopBar('Team & Roles', actions.goBack, el('button', { class: 'icon-btn', 'aria-label': 'Refresh', onClick: actions.refreshTeam }, [iconSvg('refresh', 20)]))
+  ];
+
+  // Single Group Invite Code Card
+  out.push(el('div', { class: 'card primary-tint' }, [
+    el('div', { style: 'font-weight:800;font-size:16px;margin-bottom:4px', text: 'Group Invite Code' }),
+    caps.canManageTeam ? el('div', {}, [
+      el('p', { class: 'muted', style: 'font-size:12px;margin:0 0 10px', text: `Share this single code so teammates can join ${state.activeGroup?.name || 'your group'}. Any Owner, Admin, or Operator can update details or complete sessions.` }),
+      activeInvite ? el('div', { class: 'card compact', style: 'background:var(--surface);display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 10px' }, [
+        el('div', {}, [
+          el('div', { class: 'mono', style: 'font-size:22px;font-weight:800;color:var(--primary)', text: activeInvite.invite_code }),
+          el('div', { class: 'muted', style: 'font-size:11px', text: `Default role: ${roleLabel(activeInvite.role)}` })
+        ]),
+        el('div', { style: 'display:flex;gap:6px' }, [
+          el('button', { class: 'btn outline sm', text: 'Copy', onClick: () => actions.copyInvite(activeInvite) }),
+          el('button', { class: 'btn sm', text: 'Share', onClick: () => actions.shareInvite(activeInvite) })
+        ])
+      ]) : el('div', { class: 'muted', style: 'font-size:13px;margin-bottom:10px', text: 'No active invite code yet. Tap below to create one.' }),
+      el('label', { text: 'Role for new members' }),
+      el('div', { class: 'chip-row mb-8' }, ['OPERATOR', 'ADMIN', 'VIEWER'].map((r) => el('button', {
+        class: `chip ${invRole === r ? 'selected' : ''}`, text: roleLabel(r),
+        onClick: () => { state.inviteRolePref = r; actions.ensureGroupInvite(r, false); }
+      }))),
+      activeInvite
+        ? el('button', { class: 'btn outline block sm', text: 'Generate New Code (Replaces Current)', onClick: () => { if (confirm('Replace the current invite code? The old code will stop working immediately.')) actions.ensureGroupInvite(invRole, true); } })
+        : el('button', { class: 'btn block sm', text: 'Create Group Invite Code', onClick: () => actions.ensureGroupInvite(invRole, false) })
+    ]) : el('p', { class: 'muted', style: 'font-size:13px;margin:4px 0 0', text: 'Ask your group Owner or Admin for the group invite code to add new teammates.' })
+  ]));
+
+  out.push(el('div', { style: 'font-weight:800;font-size:17px;margin:8px 0' }, `All Group Members (${sorted.length})`));
+
+  if (!sorted.length) {
+    out.push(el('div', { class: 'card muted', text: 'Loading team members… Tap refresh at the top right if needed.' }));
+  } else {
+    sorted.forEach((m) => {
+      const name = memberName(m);
+      const isMe = m.user_id === myUid;
+      const canRename = isMe || caps.canManageTeam;
+      const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || 'M';
+      out.push(el('div', { class: `card compact ${isMe ? 'live-border' : ''}` }, [
+        el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px' }, [
+          el('div', { style: 'display:flex;align-items:center;gap:10px;min-width:0;flex:1' }, [
+            el('div', {
+              style: 'width:38px;height:38px;border-radius:999px;background:var(--secondary-container);color:var(--on-secondary-container);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;flex-shrink:0',
+              text: initials
+            }),
+            el('div', { style: 'min-width:0;flex:1' }, [
+              el('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap' }, [
+                el('span', { style: 'font-weight:800;font-size:15px', text: name }),
+                isMe ? el('span', { class: 'pill primary', style: 'padding:1px 6px;font-size:10px', text: 'You' }) : null
+              ]),
+              m.email ? el('div', { class: 'muted', style: 'font-size:12px', text: m.email }) : null,
+              el('div', { class: 'muted', style: 'font-size:11px;margin-top:2px', text: roleDescription(m.role) })
+            ])
           ]),
-          el('button', {
-            class: 'btn outline sm', text: 'Share',
-            onClick: () => actions.shareInvite(inv)
-          })
-        ]));
-      });
-    }
+          el('div', { style: 'display:flex;align-items:center;gap:4px;flex-shrink:0' }, [
+            el('span', { class: `pill ${m.role === 'OWNER' ? 'primary' : 'neutral'}`, text: roleLabel(m.role) }),
+            canRename ? el('button', { class: 'btn text-btn sm', text: 'Edit', onClick: () => openRenameMemberModal(ctx, m) }) : null
+          ])
+        ]),
+        caps.role === 'OWNER' && m.role !== 'OWNER' ? el('div', { class: 'chip-row mt-8' },
+          ['ADMIN', 'OPERATOR', 'VIEWER'].map((r) => el('button', {
+            class: `chip mini ${m.role === r ? 'selected' : ''}`, text: roleLabel(r),
+            onClick: () => actions.updateMemberRole(m.id, r)
+          }))
+        ) : null
+      ]));
+    });
   }
   return out;
 }
 
-export function openInviteModal(ctx) {
+export function openRenameMemberModal(ctx, member) {
   const { actions } = ctx;
   const root = document.getElementById('modal-root');
-  let role = 'OPERATOR';
-  let email = '';
-
-  function draw() {
+  const inp = el('input', { value: memberName(member), placeholder: 'e.g. Anil Kumar' });
+  const saveBtn = el('button', { class: 'btn', text: 'Save Name', disabled: inp.value.trim().length < 2 });
+  inp.addEventListener('input', () => { saveBtn.disabled = inp.value.trim().length < 2; });
+  saveBtn.addEventListener('click', async () => {
+    const val = inp.value.trim();
+    if (val.length < 2) return;
     root.innerHTML = '';
-    root.appendChild(el('div', { class: 'modal-backdrop', onClick: (e) => { if (e.target.classList.contains('modal-backdrop')) root.innerHTML = ''; } }, [
-      el('div', { class: 'modal' }, [
-        el('h2', { text: 'Create Team Invitation' }),
-        el('label', { text: 'Select Role' }),
-        el('div', { class: 'chip-row' }, ['ADMIN', 'OPERATOR', 'VIEWER'].map((r) => el('button', {
-          class: `chip ${role === r ? 'selected' : ''}`, text: r, onClick: () => { role = r; draw(); }
-        }))),
-        el('label', { text: 'Email (optional)' }),
-        el('input', { type: 'email', value: email, placeholder: 'teammate@example.com', onInput: (e) => { email = e.target.value; } }),
-        el('div', { class: 'btn-row mt-12' }, [
-          el('button', { class: 'btn outline', text: 'Cancel', onClick: () => { root.innerHTML = ''; } }),
-          el('button', { class: 'btn', text: 'Generate Code', onClick: async () => { root.innerHTML = ''; await actions.createInvite(role, email.trim() || null); } })
-        ])
+    await actions.updateMemberDisplayName(member.id, val);
+  });
+
+  root.innerHTML = '';
+  root.appendChild(el('div', { class: 'modal-backdrop', onClick: (e) => { if (e.target.classList.contains('modal-backdrop')) root.innerHTML = ''; } }, [
+    el('div', { class: 'modal' }, [
+      el('h2', { text: 'Edit Member Name' }),
+      el('label', { text: 'Proper Display Name' }),
+      inp,
+      el('div', { class: 'btn-row mt-12' }, [
+        el('button', { class: 'btn outline', text: 'Cancel', onClick: () => { root.innerHTML = ''; } }),
+        saveBtn
       ])
-    ]));
-  }
-  draw();
+    ])
+  ]));
 }
 
 export function renderBackup(ctx) {

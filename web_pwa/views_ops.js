@@ -2,7 +2,7 @@
 import {
   PAYMENT_METHODS, PRICING_METHODS, ROUNDING_MODES, TOY_CATEGORIES,
   calculateBill, computeDashboard, el, estimateToyPrice, fmtClock, fmtDateTime, fmtInr, fmtNumInput,
-  fmtTimeOnly, iconSvg, isLiveStatus, pricingIncrement, pricingLabel, roleCaps, roundingLabel, vehicleBadge
+  fmtTimeOnly, iconSvg, isLiveStatus, pricingIncrement, pricingLabel, roleCaps, roundingLabel, sessionOperatorName, vehicleBadge
 } from './utils.js';
 
 function statusPillClass(st) {
@@ -117,6 +117,7 @@ export function renderDashboard(ctx) {
           text: isTimeUp ? `⏰ TIME UP (${planned}m)!`
             : (bill ? `${fmtInr(bill.total)} • ${planned ? `${Math.floor(bill.sec / 60)}/${planned}m` : 'Open'}` : `Tap • ${fmtInr(toy.rental_rate)}`)
         }),
+        live ? el('div', { class: 'tile-sub', style: 'opacity:0.85', text: `By ${sessionOperatorName(live, state.members)}` }) : null,
         live && live.status === 'ACTIVE' && caps.canOperateSessions ? el('div', { class: 'chip-row wrap', style: 'margin-top:7px' },
           [5, 10, 15].map((m) => el('button', {
             class: 'chip mini', text: `+${m}m`,
@@ -185,7 +186,7 @@ export function renderDashboard(ctx) {
         live && bill ? el('div', { class: 'card primary-tint compact', style: 'margin:10px 0 0;border:none;display:flex;justify-content:space-between;align-items:center;gap:10px' }, [
           el('div', {}, [
             el('div', { style: 'font-weight:700;font-size:13px', text: live.customer_name }),
-            el('div', { style: 'font-size:11px;opacity:0.8', text: `By ${live.operator_name || 'Operator'}` })
+            el('div', { style: 'font-size:11px;opacity:0.85', text: `Started by ${sessionOperatorName(live, state.members)}` })
           ]),
           el('div', { style: 'display:flex;gap:14px;text-align:right' }, [
             el('div', {}, [
@@ -251,7 +252,8 @@ export function renderSessions(ctx) {
           vehicleBadge(toy?.category || s.snap_toy_name, 'sm'),
           el('div', { style: 'min-width:0' }, [
             el('div', { style: 'font-weight:800;font-size:16px', text: s.snap_toy_name }),
-            el('div', { class: 'muted', style: 'font-size:12px', text: `${s.customer_name} • ${fmtTimeOnly(s.started_at)}` })
+            el('div', { class: 'muted', style: 'font-size:12px', text: `${s.customer_name} • ${fmtTimeOnly(s.started_at)}` }),
+            el('div', { style: 'font-size:11px;font-weight:700;color:var(--primary);margin-top:2px', text: `Started by ${sessionOperatorName(s, state.members)}` })
           ])
         ]),
         el('span', { class: `pill ${statusPillClass(s.status)}`, text: s.status })
@@ -400,7 +402,12 @@ export function renderSessionDetail(ctx) {
   const payments = state.payments.filter((p) => p.session_id === s.id);
   const refunds = state.refunds.filter((r) => r.session_id === s.id);
 
-  const out = [subTopBar(s.snap_toy_name, actions.goBack, vehicleBadge(toy?.category || s.snap_toy_name, 'sm'))];
+  const out = [subTopBar(
+    s.snap_toy_name,
+    actions.goBack,
+    vehicleBadge(toy?.category || s.snap_toy_name, 'sm'),
+    caps.canOperateSessions ? el('button', { class: 'btn outline sm', text: 'Edit', onClick: () => openEditSessionModal(ctx, s) }) : null
+  )];
 
   if (isTimeUp) {
     out.push(el('div', { class: 'card danger-border' }, [
@@ -438,9 +445,16 @@ export function renderSessionDetail(ctx) {
 
   const bal = live ? calc.balance : Number(s.balance_amount || 0);
   out.push(el('div', { class: 'card' }, [
-    el('div', { style: 'font-weight:800;font-size:17px;margin-bottom:8px', text: 'Bill Summary' }),
+    el('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px' }, [
+      el('div', { style: 'font-weight:800;font-size:17px', text: 'Bill Summary' }),
+      caps.canOperateSessions ? el('button', { class: 'btn text-btn', text: 'Edit Details', onClick: () => openEditSessionModal(ctx, s) }) : null
+    ]),
     kvRow('Customer', `${s.customer_name}${s.customer_phone ? ` (${s.customer_phone})` : ''}`),
-    kvRow('Operator', s.operator_name || '—'),
+    kvRow('Started By', sessionOperatorName(s, state.members)),
+    s.adjustment_reason ? kvRow('Notes', s.adjustment_reason) : null,
+    caps.canOperateSessions && s.operator_id !== state.auth?.user?.id
+      ? el('div', { class: 'notice', style: 'margin:6px 0 4px;font-size:12px', text: 'Team handoff enabled: any Owner, Admin, or Operator can update details or complete this session.' })
+      : null,
     el('div', { class: 'divider' }),
     kvRow('Subtotal', fmtInr(live ? calc.subtotal : s.subtotal_amount), 'mono'),
     Number(s.discount_amount || 0) > 0 ? kvRow('Discount', `-${fmtInr(s.discount_amount)}`, 'mono') : null,
@@ -491,6 +505,43 @@ export function renderSessionDetail(ctx) {
     ]));
   }
   return out;
+}
+
+export function openEditSessionModal(ctx, session) {
+  const { actions } = ctx;
+  const root = document.getElementById('modal-root');
+  const live = isLiveStatus(session.status);
+  const nameIn = el('input', { value: session.customer_name || 'Walk-in Customer', placeholder: 'Customer Name' });
+  const phoneIn = el('input', { type: 'tel', value: session.customer_phone || '', placeholder: 'Phone Number (optional)' });
+  const plannedIn = el('input', { type: 'number', value: session.planned_minutes || '', placeholder: 'Blank = Open Play' });
+  const notesIn = el('input', { value: session.adjustment_reason || '', placeholder: 'Notes (optional)' });
+
+  root.innerHTML = '';
+  root.appendChild(el('div', { class: 'modal-backdrop', onClick: (e) => { if (e.target.classList.contains('modal-backdrop')) root.innerHTML = ''; } }, [
+    el('div', { class: 'modal' }, [
+      el('h2', { text: 'Update Session Details' }),
+      el('label', { text: 'Customer Name' }), nameIn,
+      el('label', { text: 'Phone Number (optional)' }), phoneIn,
+      live ? el('div', {}, [el('label', { text: 'Planned Minutes (blank = Open Play)' }), plannedIn]) : null,
+      el('label', { text: 'Notes (optional)' }), notesIn,
+      el('div', { class: 'btn-row mt-12' }, [
+        el('button', { class: 'btn outline', text: 'Cancel', onClick: () => { root.innerHTML = ''; } }),
+        el('button', {
+          class: 'btn', text: 'Save Changes',
+          onClick: async () => {
+            root.innerHTML = '';
+            const pm = live && Number(plannedIn.value) > 0 ? Math.floor(Number(plannedIn.value)) : null;
+            await actions.updateSessionDetails(session.id, {
+              customer_name: nameIn.value.trim() || 'Walk-in Customer',
+              customer_phone: phoneIn.value.trim(),
+              planned_minutes: pm,
+              notes: notesIn.value.trim()
+            });
+          }
+        })
+      ])
+    ])
+  ]));
 }
 
 export function openStopSettleModal(ctx, session) {
