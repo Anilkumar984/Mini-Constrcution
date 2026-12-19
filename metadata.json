@@ -1,0 +1,6 @@
+{
+  "name": "Mini Construction Zone",
+  "description": "RC toy construction rental management app with multi-user Supabase sync, live timers, billing engine, payments, expenses, reports, and CSV/Excel backups.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

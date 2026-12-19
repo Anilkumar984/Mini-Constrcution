@@ -1,0 +1,18 @@
+{
+  "name": "Mini Construction Zone",
+  "short_name": "MCZ Timers",
+  "description": "RC construction toy rental live timer board, advance billing, and fleet manager sharing the same Supabase database as the Android app.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#1E242B",
+  "theme_color": "#FFB703",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
