@@ -21,6 +21,7 @@ import com.example.core.domain.GroupMember
 import com.example.core.domain.Invitation
 import com.example.core.domain.PaymentMethod
 import com.example.core.domain.PaymentRecord
+import com.example.core.domain.PaymentType
 import com.example.core.domain.RefundRecord
 import com.example.core.domain.RentalSession
 import com.example.core.domain.ReportAggregator
@@ -47,6 +48,7 @@ import java.time.LocalDate
 
 enum class ReportPeriod(val label: String) {
     DAILY("Today"),
+    YESTERDAY("Yesterday"),
     WEEKLY("7 Days"),
     MONTHLY("30 Days"),
     CUSTOM("Custom")
@@ -227,6 +229,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val today = TimezoneUtils.todayKolkata()
         val (start, end) = when (period) {
             ReportPeriod.DAILY -> today to today
+            ReportPeriod.YESTERDAY -> today.minusDays(1) to today.minusDays(1)
             ReportPeriod.WEEKLY -> today.minusDays(6) to today
             ReportPeriod.MONTHLY -> today.minusDays(29) to today
             ReportPeriod.CUSTOM -> if (customEnd.isBefore(customStart)) customEnd to customStart else customStart to customEnd
@@ -438,7 +441,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopSession(sessionId: String, discount: Double, adjustment: Double, reason: String) =
-        runAction(successMessage = "Session completed! (₹0 balance due)") {
+        runAction(successMessage = "Session closed!") {
             repo.stopSession(sessionId, discount, adjustment, reason)
             loadSessionEvents(sessionId)
         }
@@ -450,7 +453,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         discount: Double,
         adjustment: Double,
         reason: String
-    ) = runAction(successMessage = "Payment recorded & session completed!") {
+    ) = runAction(successMessage = if (amount > 0.0) "Payment recorded & session closed!" else "Session closed!") {
         if (amount > 0.0) {
             repo.recordPayment(sessionId, amount, method, "Final settlement payment")
         }
@@ -466,6 +469,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         notes: String
     ) = runAction(successMessage = "Session details updated!") {
         repo.updateSessionDetails(sessionId, customerName, customerPhone.ifBlank { null }, plannedMinutes, notes)
+        loadSessionEvents(sessionId)
+    }
+
+    fun adminUpdateClosedSession(
+        sessionId: String,
+        customerName: String,
+        customerPhone: String,
+        billableMinutes: Int,
+        subtotalAmount: Double,
+        discountAmount: Double,
+        adjustmentAmount: Double,
+        reason: String
+    ) = runAction(successMessage = "Closed session updated!") {
+        repo.adminUpdateClosedSession(
+            sessionId,
+            customerName,
+            customerPhone.ifBlank { null },
+            billableMinutes,
+            subtotalAmount,
+            discountAmount,
+            adjustmentAmount,
+            reason
+        )
+        loadSessionEvents(sessionId)
+    }
+
+    fun adminUpdatePayment(
+        sessionId: String,
+        paymentId: String,
+        amount: Double,
+        method: PaymentMethod,
+        type: PaymentType,
+        note: String
+    ) = runAction(successMessage = "Payment updated & balance recalculated!") {
+        repo.adminUpdatePayment(paymentId, amount, method, type, note)
+        loadSessionEvents(sessionId)
+    }
+
+    fun adminDeletePayment(
+        sessionId: String,
+        paymentId: String,
+        reason: String
+    ) = runAction(successMessage = "Payment removed & balance recalculated!") {
+        repo.adminDeletePayment(paymentId, reason)
+        loadSessionEvents(sessionId)
+    }
+
+    fun waiveSessionBalance(
+        sessionId: String,
+        reason: String
+    ) = runAction(successMessage = "Session marked completed with ₹0 remaining!") {
+        val target = _state.value.sessions.firstOrNull { it.id == sessionId }
+            ?: error("Session not found.")
+        repo.waiveSessionBalance(target, reason)
         loadSessionEvents(sessionId)
     }
 

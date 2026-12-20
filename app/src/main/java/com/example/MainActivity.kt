@@ -268,7 +268,8 @@ private fun MiniConstructionRoot(vm: MainViewModel, state: com.example.ui.MainUi
                             onStartSession = { navController.navigate(AppRoutes.START_SESSION) },
                             onOpenSession = { sid -> navController.navigate("${AppRoutes.SESSION_DETAIL}/$sid") },
                             onPause = vm::pauseSession,
-                            onResume = vm::resumeSession
+                            onResume = vm::resumeSession,
+                            onWaiveBalance = vm::waiveSessionBalance
                         )
                     }
                     composable(AppRoutes.TOYS) {
@@ -283,6 +284,8 @@ private fun MiniConstructionRoot(vm: MainViewModel, state: com.example.ui.MainUi
                         ReportsScreen(
                             state = state,
                             onSelectPeriod = vm::setReportPeriod,
+                            onSelectCustomRange = vm::setCustomDateRange,
+                            onOpenSession = { sid -> navController.navigate("${AppRoutes.SESSION_DETAIL}/$sid") },
                             onExportCsv = vm::exportCsv,
                             onExportExcel = vm::exportExcel
                         )
@@ -336,7 +339,11 @@ private fun MiniConstructionRoot(vm: MainViewModel, state: com.example.ui.MainUi
                             onStopWithPayment = vm::stopSessionWithPayment,
                             onRecordPayment = vm::recordPayment,
                             onRecordRefund = vm::recordRefund,
-                            onUpdateDetails = vm::updateSessionDetails
+                            onUpdateDetails = vm::updateSessionDetails,
+                            onAdminUpdateClosedSession = vm::adminUpdateClosedSession,
+                            onAdminUpdatePayment = vm::adminUpdatePayment,
+                            onAdminDeletePayment = vm::adminDeletePayment,
+                            onWaiveBalance = vm::waiveSessionBalance
                         )
                     }
                     composable(AppRoutes.EXPENSES) {

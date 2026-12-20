@@ -158,17 +158,26 @@ export function elapsedSeconds(session, nowMs = Date.now()) {
 export function calculateBill(session, nowMs = Date.now(), discOverride = null, adjOverride = null) {
   const sec = elapsedSeconds(session, nowMs);
   const grace = Math.max(0, Number(session.snap_grace_minutes || 0));
+  const checkoutGraceSec = Math.max(grace, 3) * 60;
+  const plannedSec = Math.max(0, Number(session.planned_minutes || 0)) * 60;
+  const billableSec = (
+    isLiveStatus(session.status) &&
+    plannedSec > 0 &&
+    sec > plannedSec &&
+    sec <= plannedSec + checkoutGraceSec
+  ) ? plannedSec : sec;
+
   const minCharge = Math.max(0, Number(session.snap_minimum_charge || 0));
   const rate = Math.max(0, Number(session.snap_rental_rate || 0));
   const method = session.snap_pricing_method || 'PER_10_MIN';
   const inc = method === 'FIXED_PACKAGE'
     ? (Number(session.snap_fixed_package_minutes || session.snap_increment_minutes || 30))
     : pricingIncrement(method);
-  const effSec = Math.max(0, sec - grace * 60);
+  const effSec = Math.max(0, billableSec - grace * 60);
 
   let billMins = 0;
   let subtotal = minCharge;
-  if (effSec === 0 && sec <= grace * 60) {
+  if (effSec === 0 && billableSec <= grace * 60) {
     billMins = 0;
     subtotal = minCharge;
   } else if (method === 'FIXED_PACKAGE') {
@@ -193,6 +202,19 @@ export function calculateBill(session, nowMs = Date.now(), discOverride = null, 
   const balance = Math.round((total - netPaid) * 100) / 100;
 
   return { sec, billMins, subtotal, discount, adjustment, total, paid, refunded, netPaid, balance };
+}
+
+export function plannedChargeForSession(session) {
+  const mins = Number(session?.planned_minutes || 0);
+  if (mins <= 0) return null;
+  const fakeStart = 1000000;
+  return calculateBill({
+    ...session,
+    status: 'COMPLETED',
+    started_at: new Date(fakeStart).toISOString(),
+    ended_at: new Date(fakeStart + mins * 60 * 1000).toISOString(),
+    total_paused_seconds: 0
+  }, fakeStart + mins * 60 * 1000, 0, 0).subtotal;
 }
 
 export function estimateToyPrice(toy, targetMins) {
@@ -245,15 +267,40 @@ export function computeDashboard(state) {
   };
 }
 
-export function computeReport(state, period) {
-  const endDate = todayKolkata();
-  const startDate = period === 'WEEKLY' ? shiftDateStr(endDate, -6)
-    : (period === 'MONTHLY' ? shiftDateStr(endDate, -29) : endDate);
+export function computeReport(state, period, customStart = null, customEnd = null) {
+  const today = todayKolkata();
+  let startDate = today;
+  let endDate = today;
+  if (period === 'YESTERDAY') {
+    const y = shiftDateStr(today, -1);
+    startDate = y;
+    endDate = y;
+  } else if (period === 'WEEKLY') {
+    startDate = shiftDateStr(today, -6);
+    endDate = today;
+  } else if (period === 'MONTHLY') {
+    startDate = shiftDateStr(today, -29);
+    endDate = today;
+  } else if (period === 'CUSTOM' && customStart && customEnd) {
+    if (customEnd < customStart) {
+      startDate = customEnd;
+      endDate = customStart;
+    } else {
+      startDate = customStart;
+      endDate = customEnd;
+    }
+  }
   const inRange = (d) => d && d >= startDate && d <= endDate;
 
-  const sessions = state.sessions.filter((s) => inRange(isoToKolkataDate(s.started_at)));
-  const payments = state.payments.filter((p) => inRange(isoToKolkataDate(p.paid_at)));
-  const refunds = state.refunds.filter((r) => inRange(isoToKolkataDate(r.refunded_at)));
+  const sessions = state.sessions
+    .filter((s) => inRange(isoToKolkataDate(s.started_at)))
+    .sort((a, b) => Date.parse(b.started_at || 0) - Date.parse(a.started_at || 0));
+  const payments = state.payments
+    .filter((p) => inRange(isoToKolkataDate(p.paid_at)))
+    .sort((a, b) => Date.parse(b.paid_at || 0) - Date.parse(a.paid_at || 0));
+  const refunds = state.refunds
+    .filter((r) => inRange(isoToKolkataDate(r.refunded_at)))
+    .sort((a, b) => Date.parse(b.refunded_at || 0) - Date.parse(a.refunded_at || 0));
   const expenses = state.expenses.filter((e) => inRange(e.expense_date));
 
   const sessionMap = Object.fromEntries(state.sessions.map((s) => [s.id, s]));
@@ -280,6 +327,9 @@ export function computeReport(state, period) {
   return {
     startDate,
     endDate,
+    sessions,
+    payments,
+    refunds,
     sessionCount: sessions.length,
     totalBilled,
     totalCollected,

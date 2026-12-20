@@ -2,7 +2,7 @@
 import {
   PAYMENT_METHODS, PRICING_METHODS, ROUNDING_MODES, TOY_CATEGORIES,
   calculateBill, computeDashboard, el, estimateToyPrice, fmtClock, fmtDateTime, fmtInr, fmtNumInput,
-  fmtTimeOnly, iconSvg, isLiveStatus, pricingIncrement, pricingLabel, roleCaps, roundingLabel, sessionOperatorName, vehicleBadge
+  fmtTimeOnly, iconSvg, isLiveStatus, isoToKolkataDate, plannedChargeForSession, pricingIncrement, pricingLabel, roleCaps, roundingLabel, sessionOperatorName, shiftDateStr, todayKolkata, vehicleBadge
 } from './utils.js';
 
 function statusPillClass(st) {
@@ -213,10 +213,32 @@ export function renderSessions(ctx) {
   const liveCount = state.sessions.filter((s) => isLiveStatus(s.status)).length;
   const pendingCount = state.sessions.filter((s) => s.status === 'COMPLETED' && Number(s.balance_amount || 0) > 0.009).length;
 
+  const today = todayKolkata();
+  const datePreset = state.sessionsDatePreset || 'ALL';
+  let activeStart = null;
+  let activeEnd = null;
+  if (tab !== 'LIVE') {
+    if (datePreset === 'TODAY') { activeStart = today; activeEnd = today; }
+    else if (datePreset === 'YESTERDAY') { const y = shiftDateStr(today, -1); activeStart = y; activeEnd = y; }
+    else if (datePreset === 'WEEK') { activeStart = shiftDateStr(today, -6); activeEnd = today; }
+    else if (datePreset === 'CUSTOM') {
+      const s = state.sessionsStartDate || today;
+      const e = state.sessionsEndDate || s;
+      activeStart = e < s ? e : s;
+      activeEnd = e < s ? s : e;
+    }
+  }
+
   const filtered = state.sessions.filter((s) => {
-    if (tab === 'LIVE') return isLiveStatus(s.status);
-    if (tab === 'PENDING') return s.status === 'COMPLETED' && Number(s.balance_amount || 0) > 0.009;
-    return s.status === 'COMPLETED' || s.status === 'CANCELLED';
+    const byTab = tab === 'LIVE' ? isLiveStatus(s.status)
+      : (tab === 'PENDING' ? (s.status === 'COMPLETED' && Number(s.balance_amount || 0) > 0.009)
+        : (s.status === 'COMPLETED' || s.status === 'CANCELLED'));
+    if (!byTab) return false;
+    if (activeStart && activeEnd) {
+      const d = isoToKolkataDate(s.started_at);
+      return d && d >= activeStart && d <= activeEnd;
+    }
+    return true;
   });
 
   const out = [
@@ -234,9 +256,75 @@ export function renderSessions(ctx) {
     ])
   ];
 
+  if (tab !== 'LIVE') {
+    out.push(el('div', { class: 'chip-row mb-8' }, [
+      ['ALL', 'All Dates'], ['TODAY', 'Today'], ['YESTERDAY', 'Yesterday'], ['WEEK', '7 Days'], ['CUSTOM', 'Custom']
+    ].map(([id, label]) => el('button', {
+      class: `chip ${datePreset === id ? 'selected' : ''}`, text: label,
+      onClick: () => {
+        state.sessionsDatePreset = id;
+        if (id === 'CUSTOM') {
+          state.sessionsStartDate = state.sessionsStartDate || today;
+          state.sessionsEndDate = state.sessionsEndDate || state.sessionsStartDate;
+        }
+        ctx.rerender();
+      }
+    }))));
+
+    if (datePreset === 'CUSTOM') {
+      out.push(el('div', { class: 'card', style: 'padding:10px;margin-bottom:8px' }, [
+        el('div', { class: 'grid-2' }, [
+          el('div', {}, [
+            el('label', { style: 'margin-top:0', text: 'From Date' }),
+            el('input', {
+              type: 'date', value: activeStart || today,
+              onChange: (e) => {
+                const v = e.target.value;
+                if (!v) return;
+                state.sessionsStartDate = v;
+                if (!state.sessionsEndDate || state.sessionsEndDate < v) state.sessionsEndDate = v;
+                ctx.rerender();
+              }
+            })
+          ]),
+          el('div', {}, [
+            el('label', { style: 'margin-top:0', text: 'To Date' }),
+            el('input', {
+              type: 'date', value: activeEnd || today,
+              onChange: (e) => {
+                const v = e.target.value;
+                if (!v) return;
+                state.sessionsEndDate = v;
+                if (!state.sessionsStartDate || state.sessionsStartDate > v) state.sessionsStartDate = v;
+                ctx.rerender();
+              }
+            })
+          ])
+        ])
+      ]));
+    }
+
+    if (activeStart && activeEnd) {
+      const billedSum = filtered.reduce((a, s) => a + Number(s.total_amount || 0), 0);
+      const paidSum = filtered.reduce((a, s) => a + Number(s.paid_amount || 0), 0);
+      const dueSum = filtered.reduce((a, s) => a + Math.max(0, Number(s.balance_amount || 0)), 0);
+      const label = activeStart === activeEnd ? activeStart : `${activeStart} → ${activeEnd}`;
+      out.push(el('div', { class: 'notice', style: 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px' }, [
+        el('div', {}, [
+          el('div', { style: 'font-weight:700;font-size:12px', text: `${label} • ${filtered.length} sessions` }),
+          el('div', { class: 'mono', style: 'font-size:11px', text: `Total ${fmtInr(billedSum)} • Paid ${fmtInr(paidSum)} • Due ${fmtInr(dueSum)}` })
+        ]),
+        el('button', { class: 'btn text-btn', text: 'Clear', onClick: () => { state.sessionsDatePreset = 'ALL'; ctx.rerender(); } })
+      ]));
+    }
+  }
+
   if (!filtered.length) {
     out.push(el('div', { class: 'card', style: 'text-align:center;padding:28px' }, [
-      el('div', { style: 'font-weight:700', text: tab === 'LIVE' ? 'No live sessions running' : (tab === 'PENDING' ? 'All bills are settled!' : 'No completed sessions yet') })
+      el('div', {
+        style: 'font-weight:700',
+        text: tab === 'LIVE' ? 'No live sessions running' : (activeStart ? 'No sessions found for selected date' : (tab === 'PENDING' ? 'All bills are settled!' : 'No completed sessions yet'))
+      })
     ]));
     return out;
   }
@@ -252,7 +340,7 @@ export function renderSessions(ctx) {
           vehicleBadge(toy?.category || s.snap_toy_name, 'sm'),
           el('div', { style: 'min-width:0' }, [
             el('div', { style: 'font-weight:800;font-size:16px', text: s.snap_toy_name }),
-            el('div', { class: 'muted', style: 'font-size:12px', text: `${s.customer_name} • ${fmtTimeOnly(s.started_at)}` }),
+            el('div', { class: 'muted', style: 'font-size:12px', text: `${s.customer_name} • ${live ? fmtTimeOnly(s.started_at) : fmtDateTime(s.started_at)}` }),
             el('div', { style: 'font-size:11px;font-weight:700;color:var(--primary);margin-top:2px', text: `Started by ${sessionOperatorName(s, state.members)}` })
           ])
         ]),
@@ -277,7 +365,10 @@ export function renderSessions(ctx) {
           ? el('button', { class: 'btn outline sm', text: 'Pause', onClick: (e) => { e.stopPropagation(); actions.pauseSession(s.id); } })
           : el('button', { class: 'btn sm', text: 'Resume', onClick: (e) => { e.stopPropagation(); actions.resumeSession(s.id); } }),
         el('button', { class: 'btn sm', text: 'Manage / Stop', onClick: (e) => { e.stopPropagation(); actions.openSession(s.id); } })
-      ]) : null
+      ]) : (!live && due > 0.009 && caps.canOperateSessions ? el('div', { class: 'btn-row mt-12' }, [
+        el('button', { class: 'btn outline sm', text: 'Complete (₹0)', onClick: (e) => { e.stopPropagation(); openWaiveBalanceModal(ctx, s); } }),
+        el('button', { class: 'btn sm', text: 'Collect', onClick: (e) => { e.stopPropagation(); actions.openSession(s.id); } })
+      ]) : null)
     ]));
   });
   return out;
@@ -330,7 +421,14 @@ export function renderStartSession(ctx) {
       el('div', { class: 'notice', style: 'display:flex;justify-content:space-between;align-items:center' }, [
         el('div', {}, [
           el('div', { style: 'font-size:11px', text: f.openPlay ? 'Minimum charge (15m baseline)' : 'Estimated Play Charge' }),
-          el('div', { style: 'font-weight:800;font-size:13px', text: f.openPlay ? 'Open time (beeps on request)' : `${f.duration} minutes session` })
+          (() => {
+            const targetMins = f.openPlay ? 15 : f.duration;
+            const unitMins = pricingIncrement(selectedToy.pricing_method);
+            const units = selectedToy.pricing_method === 'FIXED_PACKAGE' ? 1 : Math.max(1, Math.ceil(targetMins / unitMins));
+            const hint = selectedToy.rounding_mode !== 'EXACT' && selectedToy.pricing_method !== 'FIXED_PACKAGE' && units > 1
+              ? ` (${units} × ${unitMins}m blocks @ ${fmtInr(selectedToy.rental_rate)})` : '';
+            return el('div', { style: 'font-weight:800;font-size:13px', text: (f.openPlay ? 'Open time (beeps on request)' : `${f.duration} min session`) + hint });
+          })()
         ]),
         el('div', { class: 'mono', style: 'font-size:24px;font-weight:800;color:var(--primary)', text: fmtInr(est) })
       ])
@@ -402,17 +500,22 @@ export function renderSessionDetail(ctx) {
   const payments = state.payments.filter((p) => p.session_id === s.id);
   const refunds = state.refunds.filter((r) => r.session_id === s.id);
 
+  const isAdmin = caps.canManageTeam; // OWNER or ADMIN
+  const bal = live ? calc.balance : Number(s.balance_amount || 0);
+
   const out = [subTopBar(
     s.snap_toy_name,
     actions.goBack,
     vehicleBadge(toy?.category || s.snap_toy_name, 'sm'),
-    caps.canOperateSessions ? el('button', { class: 'btn outline sm', text: 'Edit', onClick: () => openEditSessionModal(ctx, s) }) : null
+    (!live && isAdmin)
+      ? el('button', { class: 'btn outline sm', text: 'Admin Edit', onClick: () => openAdminEditClosedSessionModal(ctx, s) })
+      : (live && caps.canOperateSessions ? el('button', { class: 'btn outline sm', text: 'Edit', onClick: () => openEditSessionModal(ctx, s) }) : null)
   )];
 
   if (isTimeUp) {
     out.push(el('div', { class: 'card danger-border' }, [
       el('div', { style: 'font-weight:800;font-size:16px', text: `⏰ Time's Up (${planned} min completed)!` }),
-      el('p', { style: 'margin:6px 0 10px;font-size:13px', text: 'Customer wants to play more? Tap to add time immediately:' }),
+      el('p', { style: 'margin:6px 0 10px;font-size:13px', text: 'Customer wants to play more? Tap to add time, or tap Close & Settle to finish:' }),
       el('div', { class: 'chip-row wrap' }, [5, 10, 15, 30].map((m) =>
         el('button', { class: 'btn danger sm', text: `+${m} min`, onClick: () => actions.extendSession(s.id, m) })
       ))
@@ -422,12 +525,17 @@ export function renderSessionDetail(ctx) {
   out.push(el('div', { class: `big-timer-card ${isTimeUp ? 'timeup' : ''}` }, [
     el('div', { style: 'display:flex;gap:8px;justify-content:center;align-items:center' }, [
       el('span', { class: `pill ${statusPillClass(s.status)}`, text: s.status }),
-      isTimeUp ? el('span', { class: 'pill err', text: 'COMPLETED' }) : null
+      isTimeUp ? el('span', { class: 'pill err', text: 'TIME UP' }) : null
     ]),
     el('div', { class: 'clock', text: fmtClock(calc.sec) }),
-    el('div', { class: 'meta', text: `${planned > 0 ? `Planned: ${planned}m • ` : ''}Billable: ${calc.billMins} min • Started ${fmtTimeOnly(s.started_at)}` }),
+    el('div', { class: 'meta', text: `${planned > 0 ? `Planned: ${planned}m • ` : ''}Billable: ${live ? calc.billMins : s.billable_minutes} min • Started ${fmtTimeOnly(s.started_at)}` }),
     el('div', { class: 'bill', text: fmtInr(live ? calc.total : s.total_amount) }),
-    el('div', { class: 'meta', style: 'margin-top:4px', text: `Snapshot: ${fmtInr(s.snap_rental_rate)} / ${pricingLabel(s.snap_pricing_method)} (${roundingLabel(s.snap_rounding_mode)})` })
+    el('div', {
+      class: 'mono',
+      style: `font-size:13px;font-weight:700;margin-top:3px;color:${bal > 0.009 ? '#fad2cf' : '#81c995'}`,
+      text: bal > 0.009 ? `Remaining: ${fmtInr(bal)}` : 'Remaining: ₹0 (Settled)'
+    }),
+    el('div', { class: 'meta', style: 'margin-top:4px', text: `Rate: ${fmtInr(s.snap_rental_rate)} / ${pricingLabel(s.snap_pricing_method)} (${roundingLabel(s.snap_rounding_mode)})` })
   ]));
 
   if (live && caps.canOperateSessions) {
@@ -435,7 +543,7 @@ export function renderSessionDetail(ctx) {
       s.status === 'ACTIVE'
         ? el('button', { class: 'btn outline', text: '⏸ Pause', onClick: () => actions.pauseSession(s.id) })
         : el('button', { class: 'btn', text: '▶ Resume', onClick: () => actions.resumeSession(s.id) }),
-      el('button', { class: 'btn danger', text: '⏹ Stop & Bill', onClick: () => openStopSettleModal(ctx, s) })
+      el('button', { class: 'btn danger', text: '⏹ Close & Settle', onClick: () => openStopSettleModal(ctx, s) })
     ]));
     out.push(el('div', { class: 'chip-row mb-8', style: 'align-items:center' }, [
       el('span', { class: 'muted', style: 'font-size:12px;font-weight:700', text: 'Add Time:' }),
@@ -443,17 +551,18 @@ export function renderSessionDetail(ctx) {
     ]));
   }
 
-  const bal = live ? calc.balance : Number(s.balance_amount || 0);
   out.push(el('div', { class: 'card' }, [
     el('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px' }, [
       el('div', { style: 'font-weight:800;font-size:17px', text: 'Bill Summary' }),
-      caps.canOperateSessions ? el('button', { class: 'btn text-btn', text: 'Edit Details', onClick: () => openEditSessionModal(ctx, s) }) : null
+      (!live && isAdmin)
+        ? el('button', { class: 'btn text-btn', text: 'Admin Edit', onClick: () => openAdminEditClosedSessionModal(ctx, s) })
+        : (live && caps.canOperateSessions ? el('button', { class: 'btn text-btn', text: 'Edit Details', onClick: () => openEditSessionModal(ctx, s) }) : null)
     ]),
     kvRow('Customer', `${s.customer_name}${s.customer_phone ? ` (${s.customer_phone})` : ''}`),
     kvRow('Started By', sessionOperatorName(s, state.members)),
     s.adjustment_reason ? kvRow('Notes', s.adjustment_reason) : null,
     caps.canOperateSessions && s.operator_id !== state.auth?.user?.id
-      ? el('div', { class: 'notice', style: 'margin:6px 0 4px;font-size:12px', text: 'Team handoff enabled: any Owner, Admin, or Operator can update details or complete this session.' })
+      ? el('div', { class: 'notice', style: 'margin:6px 0 4px;font-size:12px', text: 'Team handoff enabled: any Owner, Admin, or Operator can update details or close this session.' })
       : null,
     el('div', { class: 'divider' }),
     kvRow('Subtotal', fmtInr(live ? calc.subtotal : s.subtotal_amount), 'mono'),
@@ -463,24 +572,46 @@ export function renderSessionDetail(ctx) {
     kvRow('Total Paid', fmtInr(s.paid_amount), 'mono'),
     Number(s.refunded_amount || 0) > 0 ? kvRow('Refunded', fmtInr(s.refunded_amount), 'mono') : null,
     el('div', { class: 'divider' }),
-    kvRow('Balance Due', fmtInr(Math.max(0, bal)), `mono ${bal > 0.009 ? 'err' : 'ok'}`)
+    kvRow(bal < -0.009 ? 'Overpaid / Credit' : 'Remaining Amount', fmtInr(Math.abs(bal)), `mono ${bal > 0.009 ? 'err' : 'ok'}`)
   ]));
 
   out.push(el('div', { class: 'btn-row mb-8' }, [
-    caps.canRecordPayments ? el('button', { class: 'btn', text: 'Record Payment', onClick: () => openPaymentModal(ctx, s) }) : null,
+    caps.canRecordPayments ? el('button', {
+      class: 'btn',
+      text: !live && bal > 0.009 ? 'Collect Remaining' : 'Record Payment',
+      onClick: () => openPaymentModal(ctx, s)
+    }) : null,
     caps.canIssueRefunds && Number(s.paid_amount || 0) > Number(s.refunded_amount || 0)
       ? el('button', { class: 'btn outline', text: 'Refund', onClick: () => openRefundModal(ctx, s) }) : null
   ]));
 
+  if (!live && bal > 0.009 && caps.canOperateSessions) {
+    out.push(el('button', {
+      class: 'btn outline block mb-8',
+      text: `✓ Complete Without Remaining (Waive ${fmtInr(bal)})`,
+      onClick: () => openWaiveBalanceModal(ctx, s)
+    }));
+  }
+
   out.push(el('div', { class: 'card' }, [
-    el('div', { style: 'font-weight:800;margin-bottom:8px', text: `Payment Ledger (${payments.length})` }),
+    el('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px' }, [
+      el('div', { style: 'font-weight:800', text: `Payment Ledger (${payments.length})` }),
+      isAdmin && payments.length ? el('span', { style: 'font-size:11px;font-weight:700;color:var(--primary)', text: 'Admin can edit/remove' }) : null
+    ]),
     !payments.length ? el('div', { class: 'muted', text: 'No payments recorded yet.' })
-      : el('div', {}, payments.map((p) => el('div', { class: 'kv-row' }, [
-        el('div', {}, [
+      : el('div', {}, payments.map((p) => el('div', { class: 'kv-row', style: 'padding:7px 0;align-items:center' }, [
+        el('div', { style: 'min-width:0;flex:1' }, [
           el('div', { style: 'font-weight:700;font-size:13px', text: `${p.payment_type} • ${p.payment_method}` }),
-          el('div', { class: 'muted', style: 'font-size:11px', text: `${p.operator_name} • ${fmtDateTime(p.paid_at)}` })
+          el('div', { class: 'muted', style: 'font-size:11px', text: `${p.operator_name} • ${fmtDateTime(p.paid_at)}` }),
+          p.reference_note ? el('div', { class: 'muted', style: 'font-size:11px', text: p.reference_note }) : null
         ]),
-        el('span', { class: 'mono', style: 'font-weight:800;color:var(--tertiary)', text: fmtInr(p.amount) })
+        el('div', { style: 'display:flex;align-items:center;gap:6px' }, [
+          el('span', { class: 'mono', style: 'font-weight:800;color:var(--tertiary)', text: fmtInr(p.amount) }),
+          isAdmin ? el('button', {
+            class: 'btn outline sm', style: 'min-height:32px;padding:0 9px;font-size:11px', text: 'Edit',
+            onClick: () => openAdminEditPaymentModal(ctx, s, p)
+          }) : null
+        ])
       ]))),
     refunds.length ? el('div', {}, [
       el('div', { class: 'divider' }),
@@ -544,10 +675,146 @@ export function openEditSessionModal(ctx, session) {
   ]));
 }
 
+export function openAdminEditClosedSessionModal(ctx, session) {
+  const { actions } = ctx;
+  const root = document.getElementById('modal-root');
+  let custName = session.customer_name || 'Walk-in Customer';
+  let custPhone = session.customer_phone || '';
+  let mins = Number(session.billable_minutes || 0);
+  let subtotal = Number(session.subtotal_amount || 0);
+  let discount = Number(session.discount_amount || 0);
+  let adj = Number(session.adjustment_amount || 0);
+  let reason = session.adjustment_reason || '';
+  const netPaid = Math.max(0, Number(session.paid_amount || 0) - Number(session.refunded_amount || 0));
+
+  function updatePreview(box) {
+    const newTotal = Math.max(0, Math.round((Math.max(0, subtotal) - Math.max(0, discount) + adj) * 100) / 100);
+    const rem = Math.round((newTotal - netPaid) * 100) / 100;
+    box.innerHTML = '';
+    box.appendChild(kvRow('Updated Total Bill', fmtInr(newTotal), 'mono'));
+    box.appendChild(kvRow('Net Paid So Far', fmtInr(netPaid), 'mono'));
+    box.appendChild(el('div', { class: 'divider' }));
+    box.appendChild(kvRow(
+      rem > 0.009 ? 'Remaining Due' : (rem < -0.009 ? 'Overpaid / Credit' : 'Remaining'),
+      fmtInr(Math.abs(rem)),
+      `mono ${rem > 0.009 ? 'err' : 'ok'}`
+    ));
+  }
+
+  const previewBox = el('div', { class: 'card compact', style: 'background:var(--primary-container);color:var(--on-primary-container);border:none' });
+  updatePreview(previewBox);
+
+  root.innerHTML = '';
+  root.appendChild(el('div', { class: 'modal-backdrop', onClick: (e) => { if (e.target.classList.contains('modal-backdrop')) root.innerHTML = ''; } }, [
+    el('div', { class: 'modal' }, [
+      el('h2', { text: 'Edit Closed Session (Admin)' }),
+      previewBox,
+      el('label', { text: 'Customer Name' }),
+      el('input', { value: custName, onInput: (e) => { custName = e.target.value; } }),
+      el('label', { text: 'Phone Number (optional)' }),
+      el('input', { type: 'tel', value: custPhone, onInput: (e) => { custPhone = e.target.value; } }),
+      el('label', { text: 'Billable Minutes' }),
+      el('input', { type: 'number', value: mins, onInput: (e) => { mins = Math.max(0, Math.floor(Number(e.target.value || 0))); } }),
+      el('label', { text: 'Session Amount / Subtotal (₹)' }),
+      el('input', { type: 'number', value: fmtNumInput(subtotal), onInput: (e) => { subtotal = Number(e.target.value || 0); updatePreview(previewBox); } }),
+      el('div', { class: 'grid-2' }, [
+        el('div', {}, [el('label', { text: 'Discount (₹)' }), el('input', { type: 'number', value: fmtNumInput(discount), onInput: (e) => { discount = Math.max(0, Number(e.target.value || 0)); updatePreview(previewBox); } })]),
+        el('div', {}, [el('label', { text: 'Adjustment (+/- ₹)' }), el('input', { type: 'number', value: fmtNumInput(adj), onInput: (e) => { adj = Number(e.target.value || 0); updatePreview(previewBox); } })])
+      ]),
+      el('label', { text: 'Reason / Fix Note' }),
+      el('input', { value: reason, placeholder: 'e.g. Fixed extra session charge', onInput: (e) => { reason = e.target.value; } }),
+      el('div', { class: 'btn-row mt-12' }, [
+        el('button', { class: 'btn outline', text: 'Cancel', onClick: () => { root.innerHTML = ''; } }),
+        el('button', {
+          class: 'btn', text: 'Save Correction',
+          onClick: async () => {
+            root.innerHTML = '';
+            await actions.adminUpdateClosedSession(session.id, {
+              customer_name: custName, customer_phone: custPhone, billable_minutes: mins,
+              subtotal_amount: subtotal, discount_amount: discount, adjustment_amount: adj, reason
+            });
+          }
+        })
+      ])
+    ])
+  ]));
+}
+
+export function openAdminEditPaymentModal(ctx, session, payment) {
+  const { actions } = ctx;
+  const root = document.getElementById('modal-root');
+  let amountVal = fmtNumInput(payment.amount);
+  let method = payment.payment_method || 'CASH';
+  let type = payment.payment_type || 'PARTIAL';
+  let note = payment.reference_note || '';
+  let confirmDelete = false;
+
+  function draw() {
+    root.innerHTML = '';
+    const saveBtn = el('button', {
+      class: 'btn', text: 'Save Payment', disabled: !(Number(amountVal || 0) > 0),
+      onClick: async () => {
+        const a = Number(amountVal || 0);
+        if (!(a > 0)) return;
+        root.innerHTML = '';
+        await actions.adminUpdatePayment(session.id, payment.id, {
+          amount: a, payment_method: method, payment_type: type, reference_note: note
+        });
+      }
+    });
+
+    root.appendChild(el('div', { class: 'modal-backdrop', onClick: (e) => { if (e.target.classList.contains('modal-backdrop')) root.innerHTML = ''; } }, [
+      el('div', { class: 'modal' }, [
+        el('h2', { text: confirmDelete ? 'Remove Payment Entry?' : 'Edit Payment (Admin)' }),
+        confirmDelete
+          ? el('div', {}, [
+            el('div', { class: 'notice err', text: `This will delete ${fmtInr(payment.amount)} (${payment.payment_method}) and recalculate the session's paid & remaining amounts.` }),
+            el('label', { text: 'Reason for removing (optional)' }),
+            el('input', { value: note, placeholder: 'e.g. Duplicate entry', onInput: (e) => { note = e.target.value; } }),
+            el('div', { class: 'btn-row mt-12' }, [
+              el('button', { class: 'btn outline', text: 'Back', onClick: () => { confirmDelete = false; draw(); } }),
+              el('button', {
+                class: 'btn danger', text: 'Delete Payment',
+                onClick: async () => { root.innerHTML = ''; await actions.adminDeletePayment(session.id, payment.id, note); }
+              })
+            ])
+          ])
+          : el('div', {}, [
+            el('label', { text: 'Amount (₹) *' }),
+            el('input', { type: 'number', value: amountVal, onInput: (e) => { amountVal = e.target.value; saveBtn.disabled = !(Number(amountVal || 0) > 0); } }),
+            el('label', { text: 'Payment Mode' }),
+            el('div', { class: 'chip-row' }, PAYMENT_METHODS.map((pm) => el('button', {
+              class: `chip ${method === pm.id ? 'selected' : ''}`, text: pm.label,
+              onClick: () => { method = pm.id; draw(); }
+            }))),
+            el('label', { text: 'Payment Type' }),
+            el('div', { class: 'chip-row' }, ['ADVANCE', 'PARTIAL', 'FULL'].map((pt) => el('button', {
+              class: `chip ${type === pt ? 'selected' : ''}`, text: pt,
+              onClick: () => { type = pt; draw(); }
+            }))),
+            el('label', { text: 'Reference / Fix Note' }),
+            el('input', { value: note, placeholder: 'Optional note', onInput: (e) => { note = e.target.value; } }),
+            el('button', {
+              class: 'btn outline block mt-12', style: 'color:var(--danger);border-color:var(--danger)',
+              text: 'Remove Duplicate / Wrong Payment',
+              onClick: () => { confirmDelete = true; draw(); }
+            }),
+            el('div', { class: 'btn-row mt-12' }, [
+              el('button', { class: 'btn outline', text: 'Cancel', onClick: () => { root.innerHTML = ''; } }),
+              saveBtn
+            ])
+          ])
+      ])
+    ]));
+  }
+  draw();
+}
+
 export function openStopSettleModal(ctx, session) {
   const { actions } = ctx;
   const root = document.getElementById('modal-root');
   const calc = calculateBill(session, Date.now());
+  const plannedCharge = plannedChargeForSession(session);
   let discount = 0;
   let adjustment = 0;
   let reason = '';
@@ -561,78 +828,107 @@ export function openStopSettleModal(ctx, session) {
     const effectiveTotal = Math.max(0, Math.round((calc.subtotal - Math.max(0, discount) + adjustment) * 100) / 100);
     const balanceDue = Math.max(0, Math.round((effectiveTotal - netPaid) * 100) / 100);
     const hasZero = balanceDue <= 0.009;
-    const footerBtn = el('button', { class: `btn block ${hasZero ? 'success' : ''}` });
-    const msgEl = el('div', { class: 'field-err' });
+    const overranPlanned = plannedCharge !== null && calc.subtotal > plannedCharge + 0.009 && adjustment === 0;
+    const footerBtn = el('button', { class: `btn ${hasZero ? 'success' : ''}` });
+    const remBox = el('div', { class: 'card compact', style: 'background:var(--surface-variant);border:none;margin-top:8px' });
+    const methodWrap = el('div');
 
-    function updateFooter() {
-      const amt = Number(collectVal || 0);
+    function updateLiveCalc() {
+      const amt = Math.max(0, Number(collectVal || 0));
+      const remAfter = Math.max(0, Math.round((balanceDue - amt) * 100) / 100);
+      const extra = Math.max(0, Math.round((amt - balanceDue) * 100) / 100);
       if (hasZero) {
-        footerBtn.disabled = false;
-        footerBtn.textContent = 'Complete with ₹0';
+        footerBtn.textContent = 'Complete Session';
         return;
       }
-      footerBtn.disabled = !(amt > 0);
-      footerBtn.textContent = amt > 0 ? `Collect ${fmtInr(amt)} & Complete` : 'Enter Amount First';
-      if (!collectVal || amt <= 0) {
-        msgEl.className = 'field-err';
-        msgEl.textContent = 'Required: Enter received amount (> ₹0) to complete.';
-      } else if (amt < balanceDue) {
-        msgEl.className = 'field-err';
-        msgEl.textContent = `Partial payment: ${fmtInr(balanceDue - amt)} will remain pending.`;
-      } else if (amt > balanceDue) {
-        msgEl.className = 'field-ok';
-        msgEl.textContent = `Received more than due (${fmtInr(amt - balanceDue)} change/credit).`;
-      } else {
-        msgEl.className = 'field-ok';
-        msgEl.textContent = 'Matches exact balance due — session will close fully paid.';
-      }
+      footerBtn.textContent = amt > 0 ? `Collect ${fmtInr(amt)} & Close` : `Close Pending (${fmtInr(balanceDue)})`;
+      remBox.style.background = (remAfter <= 0.009 && amt > 0) ? 'var(--tertiary-container)' : 'var(--secondary-container)';
+      remBox.innerHTML = '';
+      remBox.appendChild(kvRow('Received Now', fmtInr(amt), 'mono'));
+      remBox.appendChild(kvRow(
+        extra > 0.009 ? 'Change / Extra' : 'Remaining After Payment',
+        fmtInr(extra > 0.009 ? extra : remAfter),
+        `mono ${remAfter <= 0.009 ? 'ok' : 'err'}`
+      ));
+      const hint = extra > 0.009
+        ? `Overpaid by ${fmtInr(extra)} (change / credit).`
+        : (remAfter <= 0.009 && amt > 0
+          ? 'Fully settled — session closes with ₹0 remaining.'
+          : (amt > 0
+            ? `Partial payment accepted. ${fmtInr(remAfter)} stays in Pending Pay.`
+            : `Enter amount received, or close now to keep ${fmtInr(balanceDue)} pending.`));
+      remBox.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px', text: hint }));
+      methodWrap.classList.toggle('hidden', !(amt > 0));
     }
 
     const amtIn = el('input', {
-      type: 'number', placeholder: 'Enter amount received', value: collectVal,
-      onInput: (e) => { collectVal = e.target.value; updateFooter(); }
+      type: 'number', placeholder: 'Enter amount (exact, partial, or 0)', value: collectVal,
+      onInput: (e) => { collectVal = e.target.value; updateLiveCalc(); }
     });
-    updateFooter();
+    methodWrap.appendChild(el('label', { text: 'Received Via' }));
+    methodWrap.appendChild(el('div', { class: 'chip-row' }, PAYMENT_METHODS.map((pm) => el('button', {
+      class: `chip ${payMethod === pm.id ? 'selected' : ''}`, text: pm.label,
+      onClick: () => { payMethod = pm.id; draw(); }
+    }))));
+    updateLiveCalc();
 
     footerBtn.addEventListener('click', async () => {
-      if (!hasZero && !(Number(collectVal || 0) > 0)) return;
+      const amt = Math.max(0, Number(collectVal || 0));
       root.innerHTML = '';
-      if (hasZero) {
+      if (hasZero || amt <= 0) {
         await actions.stopSession(session.id, discount, adjustment, reason);
       } else {
-        await actions.stopSessionWithPayment(session.id, Number(collectVal), payMethod, discount, adjustment, reason);
+        await actions.stopSessionWithPayment(session.id, amt, payMethod, discount, adjustment, reason);
       }
     });
 
     root.appendChild(el('div', { class: 'modal-backdrop', onClick: (e) => { if (e.target.classList.contains('modal-backdrop')) root.innerHTML = ''; } }, [
       el('div', { class: 'modal' }, [
-        el('h2', { text: hasZero ? 'Complete Session (₹0 Due)' : 'Collect Payment to Complete' }),
+        el('h2', { text: hasZero ? 'Complete Session (₹0 Due)' : 'Close & Settle Session' }),
         el('div', { class: 'card compact', style: 'background:var(--surface-variant);border:none' }, [
           kvRow('Billable Time', `${calc.billMins} min`, 'mono'),
-          kvRow('Total Session Bill', fmtInr(effectiveTotal), 'mono'),
-          kvRow('Advance / Paid So Far', fmtInr(netPaid), 'mono'),
+          kvRow('Session Amount', fmtInr(effectiveTotal), 'mono'),
+          kvRow('Already Paid (Advance)', fmtInr(netPaid), 'mono'),
           el('div', { class: 'divider' }),
-          kvRow('Balance Due', fmtInr(balanceDue), `mono ${hasZero ? 'ok' : 'err'}`)
+          kvRow('Remaining Amount', fmtInr(balanceDue), `mono ${hasZero ? 'ok' : 'err'}`)
         ]),
+        overranPlanned ? el('div', { class: 'notice' }, [
+          el('div', { style: 'font-weight:700;margin-bottom:6px', text: `Timer went past ${session.planned_minutes} min. Only charging for 1 session?` }),
+          el('button', {
+            class: 'chip', text: `Charge 1 Session (${fmtInr(plannedCharge)})`,
+            onClick: () => {
+              adjustment = Math.round((plannedCharge - calc.subtotal) * 100) / 100;
+              reason = `Adjusted to ${session.planned_minutes}m single session`;
+              showAdj = true;
+              draw();
+            }
+          })
+        ]) : null,
         hasZero
-          ? el('div', { class: 'notice ok', text: 'Advance already received! Because payment covers the session bill, you can complete this session with ₹0 additional payment.' })
+          ? el('div', { class: 'notice ok', text: 'Paid in full! Remaining amount is ₹0. Tap below to complete this session.' })
           : el('div', {}, [
-            el('div', {
-              class: 'notice err',
-              text: netPaid > 0
-                ? `Extra Balance Due: ${fmtInr(balanceDue)}. Enter the received amount below before completing.`
-                : `No Advance Taken — Full Payment Due: ${fmtInr(balanceDue)}. You must enter the received amount below before completing.`
+            el('div', { class: 'chip-row' }, [
+              el('button', { class: 'chip', text: `Full (${fmtInr(balanceDue)})`, onClick: () => { collectVal = fmtNumInput(balanceDue); draw(); } }),
+              el('button', { class: 'chip', text: '₹0 (Keep Pending)', onClick: () => { collectVal = '0'; draw(); } })
+            ]),
+            el('label', { text: 'Amount Received Now (₹)' }), amtIn,
+            remBox,
+            methodWrap,
+            el('button', {
+              class: 'btn outline block mt-8',
+              text: `Close Session Now (Keep ${fmtInr(balanceDue)} Pending)`,
+              onClick: async () => { root.innerHTML = ''; await actions.stopSession(session.id, discount, adjustment, reason); }
             }),
-            el('div', { class: 'chip-row' }, [el('button', {
-              class: 'chip', text: `Fill Exact Due (${fmtInr(balanceDue)})`,
-              onClick: () => { collectVal = fmtNumInput(balanceDue); draw(); }
-            })]),
-            el('label', { text: 'Received Amount (₹) *' }), amtIn, msgEl,
-            el('label', { text: 'Received Via' }),
-            el('div', { class: 'chip-row' }, PAYMENT_METHODS.map((pm) => el('button', {
-              class: `chip ${payMethod === pm.id ? 'selected' : ''}`, text: pm.label,
-              onClick: () => { payMethod = pm.id; draw(); }
-            })))
+            el('button', {
+              class: 'btn text-btn block mt-8',
+              text: `Complete Without Remaining (Waive ${fmtInr(balanceDue)})`,
+              onClick: async () => {
+                root.innerHTML = '';
+                const waiveNote = `Waived ${fmtInr(balanceDue)}`;
+                const mergedReason = reason.trim() ? `${reason.trim()} • ${waiveNote}` : waiveNote;
+                await actions.stopSession(session.id, discount + balanceDue, adjustment, mergedReason);
+              }
+            })
           ]),
         el('button', {
           class: 'btn text-btn mt-8',
@@ -659,7 +955,8 @@ export function openStopSettleModal(ctx, session) {
 }
 
 export function openPaymentModal(ctx, session) {
-  const { actions } = ctx;
+  const { state, actions } = ctx;
+  const caps = roleCaps(state.activeGroup?.role);
   const root = document.getElementById('modal-root');
   const calc = calculateBill(session, Date.now());
   const live = isLiveStatus(session.status);
@@ -673,16 +970,44 @@ export function openPaymentModal(ctx, session) {
 
   function draw() {
     root.innerHTML = '';
-    const confirmBtn = el('button', { class: 'btn', text: zeroDue ? 'Record Extra Payment' : 'Confirm Payment', disabled: !(Number(amountVal || 0) > 0) });
+    const confirmBtn = el('button', { class: 'btn', text: zeroDue ? 'Record Extra Payment' : 'Save Payment', disabled: !(Number(amountVal || 0) > 0) });
+    const closeBtn = el('button', { class: 'btn outline block mt-8 hidden' });
+    const remHint = el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' });
+
+    function updateHint() {
+      const a = Math.max(0, Number(amountVal || 0));
+      confirmBtn.disabled = !(a > 0);
+      if (live && caps.canOperateSessions && a > 0) {
+        closeBtn.classList.remove('hidden');
+        closeBtn.textContent = `Save ${fmtInr(a)} & Close Session`;
+      } else {
+        closeBtn.classList.add('hidden');
+      }
+      if (dueNow > 0 && a > 0) {
+        const rem = Math.max(0, Math.round((dueNow - a) * 100) / 100);
+        remHint.textContent = rem <= 0.009 ? 'Remaining after payment: ₹0 (Fully Paid)' : `Remaining after payment: ${fmtInr(rem)}`;
+      } else {
+        remHint.textContent = '';
+      }
+    }
+
     const amtIn = el('input', {
-      type: 'number', placeholder: 'Enter amount', value: amountVal,
-      onInput: (e) => { amountVal = e.target.value; confirmBtn.disabled = !(Number(amountVal || 0) > 0); }
+      type: 'number', placeholder: 'Enter amount received', value: amountVal,
+      onInput: (e) => { amountVal = e.target.value; updateHint(); }
     });
+    updateHint();
+
     confirmBtn.addEventListener('click', async () => {
       const a = Number(amountVal || 0);
       if (!(a > 0)) return;
       root.innerHTML = '';
       await actions.recordPayment(session.id, a, method, note);
+    });
+    closeBtn.addEventListener('click', async () => {
+      const a = Number(amountVal || 0);
+      if (!(a > 0)) return;
+      root.innerHTML = '';
+      await actions.stopSessionWithPayment(session.id, a, method, session.discount_amount || 0, session.adjustment_amount || 0, session.adjustment_reason || '');
     });
 
     root.appendChild(el('div', { class: 'modal-backdrop', onClick: (e) => { if (e.target.classList.contains('modal-backdrop')) root.innerHTML = ''; } }, [
@@ -691,18 +1016,18 @@ export function openPaymentModal(ctx, session) {
         el('div', {
           class: `notice ${zeroDue ? 'ok' : ''}`,
           text: zeroDue
-            ? `Advance Paid — ₹0 Balance Due. Total: ${fmtInr(totalNow)} • Advance Received: ${fmtInr(netPaid)}.`
-            : `Payment Due: ${fmtInr(dueNow)}. Total: ${fmtInr(totalNow)} • Paid So Far: ${fmtInr(netPaid)}. Enter received amount.`
+            ? `Advance Paid — ₹0 Remaining. Total: ${fmtInr(totalNow)} • Paid: ${fmtInr(netPaid)}.`
+            : `Remaining Amount: ${fmtInr(dueNow)}. Total: ${fmtInr(totalNow)} • Paid So Far: ${fmtInr(netPaid)}. Enter any amount received (partial or full).`
         }),
         live && zeroDue ? el('button', {
           class: 'btn success block mb-8', text: 'Complete Session with ₹0',
           onClick: async () => { root.innerHTML = ''; await actions.stopSession(session.id, session.discount_amount || 0, session.adjustment_amount || 0, session.adjustment_reason || ''); }
         }) : null,
         dueNow > 0 ? el('div', { class: 'chip-row' }, [el('button', {
-          class: 'chip', text: `Fill Full Due (${fmtInr(dueNow)})`,
+          class: 'chip', text: `Fill Full Remaining (${fmtInr(dueNow)})`,
           onClick: () => { amountVal = fmtNumInput(dueNow); draw(); }
         })]) : null,
-        el('label', { text: zeroDue ? 'Optional Extra Amount (₹)' : 'Received Amount (₹) *' }), amtIn,
+        el('label', { text: zeroDue ? 'Optional Extra Amount (₹)' : 'Amount Received (₹) *' }), amtIn, remHint,
         el('label', { text: 'Payment Mode' }),
         el('div', { class: 'chip-row' }, PAYMENT_METHODS.map((pm) => el('button', {
           class: `chip ${method === pm.id ? 'selected' : ''}`, text: pm.label,
@@ -710,6 +1035,12 @@ export function openPaymentModal(ctx, session) {
         }))),
         el('label', { text: 'Reference / Note (optional)' }),
         el('input', { value: note, placeholder: 'UPI ref / note', onInput: (e) => { note = e.target.value; } }),
+        closeBtn,
+        !live && dueNow > 0.009 && caps.canOperateSessions ? el('button', {
+          class: 'btn text-btn block mt-8',
+          text: `Complete Without Remaining (Waive ${fmtInr(dueNow)})`,
+          onClick: () => openWaiveBalanceModal(ctx, session)
+        }) : null,
         el('div', { class: 'btn-row mt-12' }, [
           el('button', { class: 'btn outline', text: 'Cancel', onClick: () => { root.innerHTML = ''; } }),
           confirmBtn
@@ -718,6 +1049,45 @@ export function openPaymentModal(ctx, session) {
     ]));
   }
   draw();
+}
+
+export function openWaiveBalanceModal(ctx, session) {
+  const { actions } = ctx;
+  const root = document.getElementById('modal-root');
+  const netPaid = Math.max(0, Number(session.paid_amount || 0) - Number(session.refunded_amount || 0));
+  const remaining = Math.max(0, Math.round((Number(session.total_amount || 0) - netPaid) * 100) / 100);
+  const reasonIn = el('input', { placeholder: 'e.g. Discount agreed, regular customer' });
+
+  root.innerHTML = '';
+  root.appendChild(el('div', { class: 'modal-backdrop', onClick: (e) => { if (e.target.classList.contains('modal-backdrop')) root.innerHTML = ''; } }, [
+    el('div', { class: 'modal' }, [
+      el('h2', { text: 'Complete Without Remaining?' }),
+      el('div', { class: 'card', style: 'margin:0 0 10px;padding:12px;background:var(--surface-alt)' }, [
+        kvRow('Session', `${session.snap_toy_name} • ${session.customer_name}`),
+        kvRow('Total Bill', fmtInr(session.total_amount), 'mono'),
+        kvRow('Already Paid', fmtInr(netPaid), 'mono'),
+        kvRow('Waived / Skipped', fmtInr(remaining), 'mono err'),
+        el('div', { class: 'divider' }),
+        kvRow('Remaining After', '₹0 (Completed)', 'mono ok')
+      ]),
+      el('div', {
+        class: 'notice',
+        text: `No cash or UPI payment will be added. This removes ${fmtInr(remaining)} from Pending Pay and records the waiver in the Activity Log.`
+      }),
+      el('label', { text: 'Reason (optional)' }), reasonIn,
+      el('div', { class: 'btn-row mt-12' }, [
+        el('button', { class: 'btn outline', text: 'Cancel', onClick: () => { root.innerHTML = ''; } }),
+        el('button', {
+          class: 'btn',
+          text: 'Complete with ₹0 Remaining',
+          onClick: async () => {
+            root.innerHTML = '';
+            await actions.waiveSessionBalance(session.id, reasonIn.value.trim());
+          }
+        })
+      ])
+    ])
+  ]));
 }
 
 export function openRefundModal(ctx, session) {

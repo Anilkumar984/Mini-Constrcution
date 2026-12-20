@@ -320,8 +320,17 @@ fun StartSessionScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
+                                    val targetMins = if (isOpenPlay) 15 else selectedDurationMinutes
+                                    val unitMins = selectedToy.pricingMethod.defaultIncrementMinutes.coerceAtLeast(1)
+                                    val units = if (selectedToy.pricingMethod == com.example.core.domain.PricingMethod.FIXED_PACKAGE) 1
+                                    else kotlin.math.ceil(targetMins.toDouble() / unitMins).toInt().coerceAtLeast(1)
+                                    val blockHint = if (
+                                        selectedToy.roundingMode == com.example.core.domain.RoundingModeType.ROUND_UP &&
+                                        units > 1 &&
+                                        selectedToy.pricingMethod != com.example.core.domain.PricingMethod.FIXED_PACKAGE
+                                    ) " ($units × ${unitMins}m blocks @ ${MoneyUtils.formatInr(selectedToy.rentalRate)})" else ""
                                     Text(
-                                        text = if (isOpenPlay) "Open time (beeps on request)" else "$selectedDurationMinutes minutes session",
+                                        text = if (isOpenPlay) "Open time (beeps on request)$blockHint" else "$selectedDurationMinutes min session$blockHint",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer

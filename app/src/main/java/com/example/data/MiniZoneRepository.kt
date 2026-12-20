@@ -23,6 +23,7 @@ import com.example.core.domain.GroupMember
 import com.example.core.domain.Invitation
 import com.example.core.domain.PaymentMethod
 import com.example.core.domain.PaymentRecord
+import com.example.core.domain.PaymentType
 import com.example.core.domain.RefundRecord
 import com.example.core.domain.RentalSession
 import com.example.core.domain.SessionEvent
@@ -399,6 +400,95 @@ class MiniZoneRepository(
         requireOnline("Updating session details")
         val result = withFreshToken { session ->
             api.updateSessionDetails(session.accessToken, sessionId, customerName, customerPhone, plannedMinutes, notes)
+        }
+        syncActiveGroup()
+        return result
+    }
+
+    suspend fun adminUpdateClosedSession(
+        sessionId: String,
+        customerName: String,
+        customerPhone: String?,
+        billableMinutes: Int,
+        subtotalAmount: Double,
+        discountAmount: Double,
+        adjustmentAmount: Double,
+        reason: String
+    ): RentalSession {
+        requireOnline("Updating closed session")
+        val result = withFreshToken { session ->
+            api.adminUpdateClosedSession(
+                session.accessToken,
+                sessionId,
+                customerName,
+                customerPhone,
+                billableMinutes,
+                subtotalAmount,
+                discountAmount,
+                adjustmentAmount,
+                reason
+            )
+        }
+        syncActiveGroup()
+        return result
+    }
+
+    suspend fun adminUpdatePayment(
+        paymentId: String,
+        amount: Double,
+        method: PaymentMethod,
+        type: PaymentType,
+        note: String
+    ): PaymentRecord {
+        requireOnline("Updating payment")
+        val result = withFreshToken { session ->
+            api.adminUpdatePayment(session.accessToken, paymentId, amount, method, type, note)
+        }
+        syncActiveGroup()
+        return result
+    }
+
+    suspend fun adminDeletePayment(paymentId: String, reason: String) {
+        requireOnline("Deleting payment")
+        withFreshToken { session ->
+            api.adminDeletePayment(session.accessToken, paymentId, reason)
+        }
+        syncActiveGroup()
+    }
+
+    suspend fun waiveSessionBalance(session: RentalSession, reason: String): RentalSession {
+        requireOnline("Completing pending session")
+        val cleanReason = reason.trim().ifBlank { "Completed without collecting remaining amount" }
+        val result = withFreshToken { auth ->
+            try {
+                api.waiveSessionBalance(auth.accessToken, session.id, cleanReason)
+            } catch (e: SupabaseException) {
+                val missingRpc = e.code == 404 || (e.message?.contains("waive_session_balance", ignoreCase = true) == true &&
+                    (e.message?.contains("could not find", ignoreCase = true) == true || e.message?.contains("PGRST202", ignoreCase = true) == true))
+                if (!missingRpc) throw e
+                val netPaid = (session.paidAmount - session.refundedAmount).coerceAtLeast(0.0)
+                val remaining = (session.totalAmount - netPaid).coerceAtLeast(0.0)
+                val mergedNote = if (session.adjustmentReason.isBlank()) {
+                    "Waived ₹${"%.2f".format(remaining).removeSuffix(".00")}: $cleanReason"
+                } else {
+                    "${session.adjustmentReason.trim()} • Waived ₹${"%.2f".format(remaining).removeSuffix(".00")}: $cleanReason"
+                }
+                try {
+                    api.adminUpdateClosedSession(
+                        auth.accessToken,
+                        session.id,
+                        session.customerName,
+                        session.customerPhone,
+                        session.billableMinutes,
+                        session.subtotalAmount,
+                        session.discountAmount + remaining,
+                        session.adjustmentAmount,
+                        mergedNote
+                    )
+                } catch (_: SupabaseException) {
+                    throw SupabaseException("Please run 005_waive_pending_balance.sql in Supabase SQL Editor to enable completing pending sessions without payment.", e.code)
+                }
+            }
         }
         syncActiveGroup()
         return result

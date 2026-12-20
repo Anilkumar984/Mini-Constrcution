@@ -2,7 +2,7 @@
 import {
   BACKUP_SCHEDULES, EXPENSE_CATEGORIES, PALETTES, PAYMENT_METHODS, PRICING_METHODS, ROLE_META, ROUNDING_MODES,
   computeDashboard, computeReport, el, fmtDateTime, fmtInr, iconSvg, memberName, pricingIncrement, roleCaps,
-  roleDescription, roleLabel, todayKolkata, vehicleBadge
+  roleDescription, roleLabel, sessionOperatorName, todayKolkata, vehicleBadge
 } from './utils.js';
 
 function subTopBar(title, onBack, trailing = null) {
@@ -144,46 +144,191 @@ function breakdownCard(title, rows) {
 export function renderReports(ctx) {
   const { state, actions } = ctx;
   const period = state.reportPeriod || 'DAILY';
-  const rep = computeReport(state, period);
-  return [
+  const rStart = state.reportStartDate || todayKolkata();
+  const rEnd = state.reportEndDate || rStart;
+  const rep = computeReport(state, period, rStart, rEnd);
+  const tab = state.reportTab || 'SUMMARY';
+  const rangeLabel = rep.startDate === rep.endDate ? rep.startDate : `${rep.startDate} to ${rep.endDate}`;
+  const sessionMap = Object.fromEntries(state.sessions.map((s) => [s.id, s]));
+
+  const fromIn = el('input', {
+    type: 'date',
+    value: rep.startDate,
+    onChange: (e) => {
+      const val = e.target.value;
+      if (!val) return;
+      state.reportPeriod = 'CUSTOM';
+      state.reportStartDate = val;
+      if (!state.reportEndDate || state.reportEndDate < val) state.reportEndDate = val;
+      ctx.rerender();
+    }
+  });
+  const toIn = el('input', {
+    type: 'date',
+    value: rep.endDate,
+    onChange: (e) => {
+      const val = e.target.value;
+      if (!val) return;
+      state.reportPeriod = 'CUSTOM';
+      state.reportEndDate = val;
+      if (!state.reportStartDate || state.reportStartDate > val) state.reportStartDate = val;
+      ctx.rerender();
+    }
+  });
+
+  const out = [
     el('div', { class: 'section-head' }, [
       el('div', {}, [
-        el('h2', { text: 'Financial Reports' }),
-        el('div', { class: 'sub', text: `${rep.startDate} to ${rep.endDate} (IST)` })
+        el('h2', { text: 'Reports & History' }),
+        el('div', { class: 'sub', text: `${rangeLabel} (IST)` })
       ])
     ]),
     el('div', { class: 'chip-row mb-8' }, [
-      ['DAILY', 'Today'], ['WEEKLY', '7 Days'], ['MONTHLY', '30 Days']
+      ['DAILY', 'Today'], ['YESTERDAY', 'Yesterday'], ['WEEKLY', '7 Days'], ['MONTHLY', '30 Days'], ['CUSTOM', 'Custom']
     ].map(([id, label]) => el('button', {
       class: `chip ${period === id ? 'selected' : ''}`, text: label,
-      onClick: () => { state.reportPeriod = id; ctx.rerender(); }
+      onClick: () => {
+        state.reportPeriod = id;
+        if (id === 'CUSTOM') {
+          state.reportStartDate = rep.startDate;
+          state.reportEndDate = rep.endDate;
+        }
+        ctx.rerender();
+      }
     }))),
-    el('div', { class: 'card' }, [
-      el('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px' }, [
-        el('div', {}, [
-          el('div', { class: 'muted', style: 'font-size:12px', text: 'Net Collection' }),
-          el('div', { class: 'mono', style: 'font-size:30px;font-weight:800;color:var(--tertiary)', text: fmtInr(rep.netCollection) })
-        ]),
-        el('div', { style: 'text-align:right' }, [
-          el('div', { class: 'muted', style: 'font-size:12px', text: 'Sessions' }),
-          el('div', { class: 'mono', style: 'font-size:24px;font-weight:800', text: String(rep.sessionCount) })
-        ])
+    el('div', { class: 'card', style: 'padding:12px' }, [
+      el('div', { class: 'grid-2' }, [
+        el('div', {}, [el('label', { style: 'margin-top:0', text: 'From Date' }), fromIn]),
+        el('div', {}, [el('label', { style: 'margin-top:0', text: 'To Date' }), toIn])
       ]),
-      kvRow('Total Billed', fmtInr(rep.totalBilled), 'mono'),
-      kvRow('Collected (Advances + Payments)', fmtInr(rep.totalCollected), 'mono'),
-      kvRow('Pending Payments', fmtInr(rep.pendingPayments), `mono ${rep.pendingPayments > 0 ? 'err' : ''}`),
-      kvRow('Discounts Given', fmtInr(rep.totalDiscounts), 'mono'),
-      kvRow('Refunds Issued', fmtInr(rep.totalRefunds), `mono ${rep.totalRefunds > 0 ? 'err' : ''}`),
-      kvRow('Expenses', fmtInr(rep.totalExpenses), 'mono')
+      el('div', { class: 'chip-row mt-8' }, [
+        el('button', {
+          class: 'chip', text: 'Same Single Date (To = From)',
+          onClick: () => {
+            state.reportPeriod = 'CUSTOM';
+            state.reportStartDate = rep.startDate;
+            state.reportEndDate = rep.startDate;
+            ctx.rerender();
+          }
+        })
+      ])
     ]),
-    el('div', { class: 'btn-row mb-8' }, [
-      el('button', { class: 'btn outline', text: 'Export CSV', onClick: actions.exportCsv }),
-      el('button', { class: 'btn', text: 'Excel (.xlsx)', onClick: actions.exportExcel })
-    ]),
-    breakdownCard('Payment Method Breakdown', rep.paymentMethodBreakdown),
-    breakdownCard('Toy-wise Collection', rep.toyBreakdown),
-    breakdownCard('Operator-wise Collection', rep.operatorBreakdown)
+    el('div', { class: 'chip-row mb-8' }, [
+      el('button', { class: `chip ${tab === 'SUMMARY' ? 'selected' : ''}`, text: 'Summary', onClick: () => { state.reportTab = 'SUMMARY'; ctx.rerender(); } }),
+      el('button', { class: `chip ${tab === 'SESSIONS' ? 'selected' : ''}`, text: `Sessions (${rep.sessions.length})`, onClick: () => { state.reportTab = 'SESSIONS'; ctx.rerender(); } }),
+      el('button', { class: `chip ${tab === 'PAYMENTS' ? 'selected' : ''}`, text: `Payments (${rep.payments.length})`, onClick: () => { state.reportTab = 'PAYMENTS'; ctx.rerender(); } })
+    ])
   ];
+
+  if (tab === 'SUMMARY') {
+    out.push(
+      el('div', { class: 'card' }, [
+        el('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px' }, [
+          el('div', {}, [
+            el('div', { class: 'muted', style: 'font-size:12px', text: 'Net Collection' }),
+            el('div', { class: 'mono', style: 'font-size:30px;font-weight:800;color:var(--tertiary)', text: fmtInr(rep.netCollection) })
+          ]),
+          el('div', { style: 'text-align:right' }, [
+            el('div', { class: 'muted', style: 'font-size:12px', text: 'Sessions' }),
+            el('div', { class: 'mono', style: 'font-size:24px;font-weight:800', text: String(rep.sessionCount) })
+          ])
+        ]),
+        kvRow('Total Billed', fmtInr(rep.totalBilled), 'mono'),
+        kvRow('Collected (Advances + Payments)', fmtInr(rep.totalCollected), 'mono'),
+        kvRow('Pending Payments', fmtInr(rep.pendingPayments), `mono ${rep.pendingPayments > 0 ? 'err' : ''}`),
+        kvRow('Discounts / Waived', fmtInr(rep.totalDiscounts), 'mono'),
+        kvRow('Refunds Issued', fmtInr(rep.totalRefunds), `mono ${rep.totalRefunds > 0 ? 'err' : ''}`),
+        kvRow('Expenses', fmtInr(rep.totalExpenses), 'mono')
+      ]),
+      el('div', { class: 'btn-row mb-8' }, [
+        el('button', { class: 'btn outline', text: 'Export CSV', onClick: actions.exportCsv }),
+        el('button', { class: 'btn', text: 'Excel (.xlsx)', onClick: actions.exportExcel })
+      ]),
+      breakdownCard('Payment Method Breakdown', rep.paymentMethodBreakdown),
+      breakdownCard('Toy-wise Collection', rep.toyBreakdown),
+      breakdownCard('Operator-wise Collection', rep.operatorBreakdown)
+    );
+  } else if (tab === 'SESSIONS') {
+    if (!rep.sessions.length) {
+      out.push(el('div', { class: 'card', style: 'text-align:center;padding:24px' }, [
+        el('div', { class: 'muted', text: `No sessions found for ${rangeLabel}.` })
+      ]));
+    } else {
+      rep.sessions.forEach((s) => {
+        const due = Math.max(0, Number(s.balance_amount || 0));
+        out.push(el('div', { class: 'card clickable', onClick: () => actions.openSession(s.id) }, [
+          el('div', { style: 'display:flex;justify-content:space-between;align-items:flex-start;gap:8px' }, [
+            el('div', { style: 'min-width:0' }, [
+              el('div', { style: 'font-weight:800;font-size:15px', text: s.snap_toy_name }),
+              el('div', { class: 'muted', style: 'font-size:12px', text: `${s.customer_name} • ${fmtDateTime(s.started_at)}` }),
+              el('div', { style: 'font-size:11px;font-weight:700;color:var(--primary)', text: `Started by ${sessionOperatorName(s, state.members)}` })
+            ]),
+            el('span', { class: `pill ${s.status === 'ACTIVE' ? 'ok' : (s.status === 'CANCELLED' ? 'err' : 'neutral')}`, text: s.status })
+          ]),
+          el('div', { class: 'divider' }),
+          el('div', { style: 'display:flex;justify-content:space-between' }, [
+            el('div', {}, [el('div', { class: 'muted', style: 'font-size:11px', text: 'Total' }), el('div', { class: 'mono', style: 'font-weight:800', text: fmtInr(s.total_amount) })]),
+            el('div', { style: 'text-align:center' }, [el('div', { class: 'muted', style: 'font-size:11px', text: 'Paid' }), el('div', { class: 'mono ok', style: 'font-weight:800', text: fmtInr(s.paid_amount) })]),
+            el('div', { style: 'text-align:right' }, [el('div', { class: 'muted', style: 'font-size:11px', text: 'Due' }), el('div', { class: `mono ${due > 0.009 ? 'err' : 'ok'}`, style: 'font-weight:800', text: fmtInr(due) })])
+          ])
+        ]));
+      });
+    }
+  } else {
+    const cashTotal = rep.payments.filter((p) => p.payment_method === 'CASH').reduce((a, p) => a + Number(p.amount || 0), 0);
+    const upiTotal = rep.payments.filter((p) => p.payment_method === 'UPI').reduce((a, p) => a + Number(p.amount || 0), 0);
+    const otherTotal = rep.payments.filter((p) => p.payment_method === 'OTHER').reduce((a, p) => a + Number(p.amount || 0), 0);
+    out.push(el('div', { class: 'card primary-tint', style: 'padding:12px' }, [
+      el('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px' }, [
+        el('div', { style: 'font-weight:800', text: 'Payments Collected' }),
+        el('div', { class: 'mono ok', style: 'font-weight:800;font-size:17px', text: fmtInr(rep.totalCollected) })
+      ]),
+      el('div', { style: 'display:flex;justify-content:space-between;font-size:12px' }, [
+        el('div', {}, [el('div', { class: 'muted', text: 'Cash' }), el('div', { class: 'mono', style: 'font-weight:700', text: fmtInr(cashTotal) })]),
+        el('div', { style: 'text-align:center' }, [el('div', { class: 'muted', text: 'UPI' }), el('div', { class: 'mono', style: 'font-weight:700', text: fmtInr(upiTotal) })]),
+        el('div', { style: 'text-align:right' }, [el('div', { class: 'muted', text: 'Other' }), el('div', { class: 'mono', style: 'font-weight:700', text: fmtInr(otherTotal) })])
+      ])
+    ]));
+
+    if (!rep.payments.length) {
+      out.push(el('div', { class: 'card', style: 'text-align:center;padding:24px' }, [
+        el('div', { class: 'muted', text: `No payments recorded for ${rangeLabel}.` })
+      ]));
+    } else {
+      rep.payments.forEach((p) => {
+        const linked = sessionMap[p.session_id];
+        out.push(el('div', { class: 'card clickable', onClick: () => actions.openSession(p.session_id) }, [
+          el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px' }, [
+            el('div', { style: 'min-width:0;flex:1' }, [
+              el('div', { style: 'font-weight:800;font-size:14px', text: `${linked?.snap_toy_name || 'Session'} • ${linked?.customer_name || 'Customer'}` }),
+              el('div', { class: 'muted', style: 'font-size:12px', text: `${p.payment_type} • ${p.payment_method} • ${p.operator_name}` }),
+              el('div', { class: 'muted', style: 'font-size:11px', text: fmtDateTime(p.paid_at) }),
+              p.reference_note ? el('div', { style: 'font-size:11px;color:var(--primary);margin-top:2px', text: p.reference_note }) : null
+            ]),
+            el('div', { class: 'mono ok', style: 'font-weight:800;font-size:16px', text: fmtInr(p.amount) })
+          ])
+        ]));
+      });
+    }
+
+    if (rep.refunds.length) {
+      out.push(el('div', { style: 'font-weight:800;margin:8px 0 6px', text: `Refunds (${rep.refunds.length})` }));
+      rep.refunds.forEach((r) => {
+        const linked = sessionMap[r.session_id];
+        out.push(el('div', { class: 'card clickable', onClick: () => actions.openSession(r.session_id) }, [
+          el('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px' }, [
+            el('div', { style: 'min-width:0;flex:1' }, [
+              el('div', { style: 'font-weight:800;font-size:14px', text: `${linked?.snap_toy_name || 'Session'} • ${r.payment_method}` }),
+              el('div', { class: 'muted', style: 'font-size:12px', text: `${r.reason || 'Refund'} • ${fmtDateTime(r.refunded_at)}` })
+            ]),
+            el('div', { class: 'mono err', style: 'font-weight:800;font-size:16px', text: `-${fmtInr(r.amount)}` })
+          ])
+        ]));
+      });
+    }
+  }
+
+  return out;
 }
 
 function settingsTile(title, subtitle, onClick) {

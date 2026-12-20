@@ -18,6 +18,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Stop
@@ -29,9 +32,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,11 +46,23 @@ import androidx.compose.ui.unit.dp
 import com.example.core.common.MoneyUtils
 import com.example.core.common.TimezoneUtils
 import com.example.core.domain.BillingEngine
+import com.example.core.domain.RentalSession
 import com.example.core.domain.SessionStatus
 import com.example.ui.MainUiState
+import com.example.ui.components.DateRangePickerModal
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SessionStatusChip
+import com.example.ui.components.SingleDatePickerDialog
 import com.example.ui.theme.MonoFontFamily
+import java.time.LocalDate
+
+private enum class SessionDatePreset(val label: String) {
+    ALL("All Dates"),
+    TODAY("Today"),
+    YESTERDAY("Yesterday"),
+    WEEK("7 Days"),
+    CUSTOM("Custom")
+}
 
 @Composable
 fun SessionsScreen(
@@ -53,14 +70,42 @@ fun SessionsScreen(
     onStartSession: () -> Unit,
     onOpenSession: (String) -> Unit,
     onPause: (String) -> Unit,
-    onResume: (String) -> Unit
+    onResume: (String) -> Unit,
+    onWaiveBalance: (String, String) -> Unit = { _, _ -> }
 ) {
+    val today = remember { TimezoneUtils.todayKolkata() }
     var tab by remember { mutableIntStateOf(0) } // 0=Live, 1=Pending Pay, 2=Completed
-    val filtered = remember(state.sessions, tab) {
-        when (tab) {
+    var datePreset by remember { mutableStateOf(SessionDatePreset.ALL) }
+    var customStart by remember { mutableStateOf(today) }
+    var customEnd by remember { mutableStateOf(today) }
+    var showSingleDatePicker by remember { mutableStateOf(false) }
+    var showRangePicker by remember { mutableStateOf(false) }
+    var waivingSession by remember { mutableStateOf<RentalSession?>(null) }
+
+    val activeRange: Pair<LocalDate, LocalDate>? = remember(datePreset, customStart, customEnd, today) {
+        when (datePreset) {
+            SessionDatePreset.ALL -> null
+            SessionDatePreset.TODAY -> today to today
+            SessionDatePreset.YESTERDAY -> today.minusDays(1) to today.minusDays(1)
+            SessionDatePreset.WEEK -> today.minusDays(6) to today
+            SessionDatePreset.CUSTOM -> if (customEnd.isBefore(customStart)) customEnd to customStart else customStart to customEnd
+        }
+    }
+
+    val filtered = remember(state.sessions, tab, activeRange) {
+        val byTab = when (tab) {
             0 -> state.sessions.filter { it.status.isLive }
             1 -> state.sessions.filter { it.status == SessionStatus.COMPLETED && it.balanceAmount > 0.009 }
             else -> state.sessions.filter { it.status == SessionStatus.COMPLETED || it.status == SessionStatus.CANCELLED }
+        }
+        if (tab == 0 || activeRange == null) {
+            byTab
+        } else {
+            val (sDate, eDate) = activeRange
+            byTab.filter { s ->
+                val d = TimezoneUtils.toKolkataDate(s.startedAt)
+                !d.isBefore(sDate) && !d.isAfter(eDate)
+            }
         }
     }
 
@@ -101,6 +146,95 @@ fun SessionsScreen(
             }
         }
 
+        // Date & range filter for Pending Pay and All Completed tabs
+        if (tab != 0) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = datePreset == SessionDatePreset.ALL,
+                            onClick = { datePreset = SessionDatePreset.ALL },
+                            label = { Text("All Dates") }
+                        )
+                        FilterChip(
+                            selected = datePreset == SessionDatePreset.TODAY,
+                            onClick = { datePreset = SessionDatePreset.TODAY },
+                            label = { Text("Today") }
+                        )
+                        FilterChip(
+                            selected = datePreset == SessionDatePreset.YESTERDAY,
+                            onClick = { datePreset = SessionDatePreset.YESTERDAY },
+                            label = { Text("Yesterday") }
+                        )
+                        FilterChip(
+                            selected = datePreset == SessionDatePreset.WEEK,
+                            onClick = { datePreset = SessionDatePreset.WEEK },
+                            label = { Text("7 Days") }
+                        )
+                        FilterChip(
+                            selected = datePreset == SessionDatePreset.CUSTOM && customStart == customEnd,
+                            onClick = { showSingleDatePicker = true },
+                            label = {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Icon(Icons.Outlined.CalendarMonth, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Text("Pick Date")
+                                }
+                            },
+                            modifier = Modifier.testTag("sessions_pick_date_chip")
+                        )
+                        FilterChip(
+                            selected = datePreset == SessionDatePreset.CUSTOM && customStart != customEnd,
+                            onClick = { showRangePicker = true },
+                            label = {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Icon(Icons.Outlined.DateRange, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Text("Pick Range")
+                                }
+                            },
+                            modifier = Modifier.testTag("sessions_pick_range_chip")
+                        )
+                    }
+
+                    if (activeRange != null) {
+                        val (sDate, eDate) = activeRange
+                        val label = if (sDate == eDate) TimezoneUtils.formatDate(sDate)
+                        else "${TimezoneUtils.formatDate(sDate)} → ${TimezoneUtils.formatDate(eDate)}"
+                        val billedSum = filtered.sumOf { it.totalAmount }
+                        val paidSum = filtered.sumOf { it.paidAmount }
+                        val dueSum = filtered.sumOf { it.balanceAmount.coerceAtLeast(0.0) }
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                            shape = MaterialTheme.shapes.medium
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "$label • ${filtered.size} sessions",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                    Text(
+                                        text = "Total ${MoneyUtils.formatInr(billedSum)} • Paid ${MoneyUtils.formatInr(paidSum)} • Due ${MoneyUtils.formatInr(dueSum)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                                TextButton(onClick = { datePreset = SessionDatePreset.ALL }) {
+                                    Text("Clear")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (filtered.isEmpty()) {
             item {
                 Surface(
@@ -122,9 +256,10 @@ fun SessionsScreen(
                             modifier = Modifier.size(36.dp)
                         )
                         Text(
-                            text = when (tab) {
-                                0 -> "No live sessions running"
-                                1 -> "All bills are settled!"
+                            text = when {
+                                tab == 0 -> "No live sessions running"
+                                activeRange != null -> "No sessions found for selected date"
+                                tab == 1 -> "All bills are settled!"
                                 else -> "No completed sessions yet"
                             },
                             style = MaterialTheme.typography.titleMedium
@@ -159,7 +294,10 @@ fun SessionsScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(session.snapToyName, style = MaterialTheme.typography.titleLarge)
                                 Text(
-                                    text = "${session.customerName} • ${TimezoneUtils.formatTimeOnly(session.startedAt)}",
+                                    text = "${session.customerName} • ${
+                                        if (session.status.isLive) TimezoneUtils.formatTimeOnly(session.startedAt)
+                                        else TimezoneUtils.formatDateTime(session.startedAt)
+                                    }",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -236,10 +374,71 @@ fun SessionsScreen(
                                     Text("Manage / Stop")
                                 }
                             }
+                        } else if (!session.status.isLive && session.balanceAmount > 0.009 && state.myRole.canOperateSessions) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { waivingSession = session },
+                                    enabled = state.isOnline && !state.isBusy,
+                                    modifier = Modifier.weight(1f).testTag("pending_waive_${session.id}")
+                                ) {
+                                    Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Complete (₹0)")
+                                }
+                                Button(
+                                    onClick = { onOpenSession(session.id) },
+                                    modifier = Modifier.weight(1f).testTag("pending_collect_${session.id}")
+                                ) {
+                                    Text("Collect")
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showSingleDatePicker) {
+        SingleDatePickerDialog(
+            initialDate = customStart,
+            title = "Filter by Date",
+            onDismiss = { showSingleDatePicker = false },
+            onSelect = { d ->
+                customStart = d
+                customEnd = d
+                datePreset = SessionDatePreset.CUSTOM
+                showSingleDatePicker = false
+            }
+        )
+    }
+
+    if (showRangePicker) {
+        DateRangePickerModal(
+            initialStart = customStart,
+            initialEnd = customEnd,
+            title = "Filter by Date Range",
+            onDismiss = { showRangePicker = false },
+            onSelect = { s, e ->
+                customStart = s
+                customEnd = e
+                datePreset = SessionDatePreset.CUSTOM
+                showRangePicker = false
+            }
+        )
+    }
+
+    waivingSession?.let { target ->
+        WaivePendingBalanceDialog(
+            session = target,
+            onDismiss = { waivingSession = null },
+            onConfirm = { reason ->
+                onWaiveBalance(target.id, reason)
+                waivingSession = null
+            }
+        )
     }
 }

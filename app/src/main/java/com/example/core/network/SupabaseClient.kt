@@ -470,6 +470,71 @@ class SupabaseClient(
         return parseSession(JSONObject(raw))
     }
 
+    suspend fun adminUpdateClosedSession(
+        token: String,
+        sessionId: String,
+        customerName: String,
+        customerPhone: String?,
+        billableMinutes: Int,
+        subtotalAmount: Double,
+        discountAmount: Double,
+        adjustmentAmount: Double,
+        reason: String
+    ): RentalSession {
+        val payload = JSONObject()
+            .put("p_session_id", sessionId)
+            .put("p_customer_name", customerName.trim())
+            .put("p_customer_phone", customerPhone?.trim()?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+            .put("p_billable_minutes", billableMinutes)
+            .put("p_subtotal_amount", subtotalAmount)
+            .put("p_discount_amount", discountAmount)
+            .put("p_adjustment_amount", adjustmentAmount)
+            .put("p_reason", reason.trim())
+        val raw = execute("POST", "/rest/v1/rpc/admin_update_closed_session", token = token, body = payload.toString())
+        return parseSession(JSONObject(raw))
+    }
+
+    suspend fun adminUpdatePayment(
+        token: String,
+        paymentId: String,
+        amount: Double,
+        method: PaymentMethod,
+        type: PaymentType,
+        note: String
+    ): PaymentRecord {
+        val payload = JSONObject()
+            .put("p_payment_id", paymentId)
+            .put("p_amount", amount)
+            .put("p_payment_method", method.name)
+            .put("p_payment_type", type.name)
+            .put("p_reference_note", note.trim())
+        val raw = execute("POST", "/rest/v1/rpc/admin_update_payment", token = token, body = payload.toString())
+        return parsePayment(JSONObject(raw))
+    }
+
+    suspend fun adminDeletePayment(
+        token: String,
+        paymentId: String,
+        reason: String
+    ) {
+        val payload = JSONObject()
+            .put("p_payment_id", paymentId)
+            .put("p_reason", reason.trim())
+        execute("POST", "/rest/v1/rpc/admin_delete_payment", token = token, body = payload.toString())
+    }
+
+    suspend fun waiveSessionBalance(
+        token: String,
+        sessionId: String,
+        reason: String
+    ): RentalSession {
+        val payload = JSONObject()
+            .put("p_session_id", sessionId)
+            .put("p_reason", reason.trim())
+        val raw = execute("POST", "/rest/v1/rpc/waive_session_balance", token = token, body = payload.toString())
+        return parseSession(JSONObject(raw))
+    }
+
     // ---- PAYMENTS & REFUNDS ----
 
     suspend fun fetchPayments(token: String, groupId: String): List<PaymentRecord> {

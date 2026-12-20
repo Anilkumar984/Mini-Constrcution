@@ -1,8 +1,10 @@
 // Mini Construction Zone — Full-Parity Companion Web PWA
 import {
+  adminDeletePayment, adminUpdateClosedSession, adminUpdatePayment,
   callRpc, getOrCreateGroupInvite, insertBackupLog, insertExpense, loadGroupSnapshot, loadGroups,
   loadSessionEvents, patchBusinessSettings, patchMemberRole, refreshSession, sendPasswordReset,
-  setToyStatus, signIn, signOut, signUp, updateMemberDisplayName, updateSessionDetails, upsertToy
+  setToyStatus, signIn, signOut, signUp, updateMemberDisplayName, updateSessionDetails, upsertToy,
+  waiveSessionBalance
 } from './api.js';
 import { downloadCsvExport, downloadExcelExport } from './export.js';
 import {
@@ -58,7 +60,13 @@ const state = {
   history: [],
   detailSessionId: '',
   sessionsFilter: 'LIVE',
+  sessionsDatePreset: 'ALL',
+  sessionsStartDate: todayKolkata(),
+  sessionsEndDate: todayKolkata(),
   reportPeriod: 'DAILY',
+  reportStartDate: todayKolkata(),
+  reportEndDate: todayKolkata(),
+  reportTab: 'SUMMARY',
   toySearch: '',
   toyStatusFilter: '',
   authMode: 'signin',
@@ -365,23 +373,26 @@ const actions = {
       await withToken((t) => callRpc(state.cfg, t, 'stop_rental_session', {
         p_session_id: sid, p_discount_amount: discount || 0, p_adjustment_amount: adj || 0, p_adjustment_reason: reason || ''
       }));
-      toast('Session completed!');
+      toast('Session closed!');
       await syncGroupsAndData();
+      state.sessionEvents = await withToken((t) => loadSessionEvents(state.cfg, t, sid)).catch(() => state.sessionEvents);
     } catch (e) { toast(e.message); } finally { setBusy(false); }
   },
   stopSessionWithPayment: async (sid, amount, method, discount, adj, reason) => {
     try {
       setBusy(true);
-      // Sequential: record payment BEFORE stopping session
-      await withToken((t) => callRpc(state.cfg, t, 'record_session_payment', {
-        p_session_id: sid, p_amount: amount, p_payment_method: method,
-        p_reference_note: 'Final settlement payment', p_idempotency_key: crypto.randomUUID()
-      }));
+      if (Number(amount || 0) > 0) {
+        await withToken((t) => callRpc(state.cfg, t, 'record_session_payment', {
+          p_session_id: sid, p_amount: amount, p_payment_method: method,
+          p_reference_note: 'Final settlement payment', p_idempotency_key: crypto.randomUUID()
+        }));
+      }
       await withToken((t) => callRpc(state.cfg, t, 'stop_rental_session', {
         p_session_id: sid, p_discount_amount: discount || 0, p_adjustment_amount: adj || 0, p_adjustment_reason: reason || ''
       }));
-      toast('Payment recorded & session completed!');
+      toast(Number(amount || 0) > 0 ? 'Payment recorded & session closed!' : 'Session closed!');
       await syncGroupsAndData();
+      state.sessionEvents = await withToken((t) => loadSessionEvents(state.cfg, t, sid)).catch(() => state.sessionEvents);
     } catch (e) { toast(e.message); } finally { setBusy(false); }
   },
   updateSessionDetails: async (sid, details) => {
@@ -389,6 +400,69 @@ const actions = {
       setBusy(true);
       await withToken((t) => updateSessionDetails(state.cfg, t, sid, details));
       toast('Session details updated!');
+      await syncGroupsAndData();
+      state.sessionEvents = await withToken((t) => loadSessionEvents(state.cfg, t, sid)).catch(() => state.sessionEvents);
+    } catch (e) { toast(e.message); } finally { setBusy(false); }
+  },
+  adminUpdateClosedSession: async (sid, details) => {
+    try {
+      setBusy(true);
+      await withToken((t) => adminUpdateClosedSession(state.cfg, t, sid, details));
+      toast('Closed session updated!');
+      await syncGroupsAndData();
+      state.sessionEvents = await withToken((t) => loadSessionEvents(state.cfg, t, sid)).catch(() => state.sessionEvents);
+    } catch (e) { toast(e.message); } finally { setBusy(false); }
+  },
+  adminUpdatePayment: async (sid, paymentId, details) => {
+    try {
+      setBusy(true);
+      await withToken((t) => adminUpdatePayment(state.cfg, t, paymentId, details));
+      toast('Payment updated & balance recalculated!');
+      await syncGroupsAndData();
+      state.sessionEvents = await withToken((t) => loadSessionEvents(state.cfg, t, sid)).catch(() => state.sessionEvents);
+    } catch (e) { toast(e.message); } finally { setBusy(false); }
+  },
+  adminDeletePayment: async (sid, paymentId, reason) => {
+    try {
+      setBusy(true);
+      await withToken((t) => adminDeletePayment(state.cfg, t, paymentId, reason));
+      toast('Payment removed & balance recalculated!');
+      await syncGroupsAndData();
+      state.sessionEvents = await withToken((t) => loadSessionEvents(state.cfg, t, sid)).catch(() => state.sessionEvents);
+    } catch (e) { toast(e.message); } finally { setBusy(false); }
+  },
+  waiveSessionBalance: async (sid, reason) => {
+    try {
+      setBusy(true);
+      const s = state.sessions.find((x) => x.id === sid);
+      const cleanReason = (reason || '').trim() || 'Completed without collecting remaining amount';
+      try {
+        await withToken((t) => waiveSessionBalance(state.cfg, t, sid, cleanReason));
+      } catch (err) {
+        const msg = String(err?.message || '');
+        const missingRpc = msg.includes('waive_session_balance') && (msg.toLowerCase().includes('could not find') || msg.includes('PGRST202'));
+        if (!missingRpc || !s) throw err;
+        const netPaid = Math.max(0, Number(s.paid_amount || 0) - Number(s.refunded_amount || 0));
+        const remaining = Math.max(0, Math.round((Number(s.total_amount || 0) - netPaid) * 100) / 100);
+        const remStr = remaining % 1 === 0 ? String(remaining) : remaining.toFixed(2);
+        const mergedNote = (s.adjustment_reason || '').trim()
+          ? `${s.adjustment_reason.trim()} • Waived ₹${remStr}: ${cleanReason}`
+          : `Waived ₹${remStr}: ${cleanReason}`;
+        try {
+          await withToken((t) => adminUpdateClosedSession(state.cfg, t, sid, {
+            customer_name: s.customer_name,
+            customer_phone: s.customer_phone,
+            billable_minutes: s.billable_minutes,
+            subtotal_amount: s.subtotal_amount,
+            discount_amount: Number(s.discount_amount || 0) + remaining,
+            adjustment_amount: s.adjustment_amount,
+            reason: mergedNote
+          }));
+        } catch {
+          throw new Error('Please run 005_waive_pending_balance.sql in Supabase SQL Editor to enable completing pending sessions without payment.');
+        }
+      }
+      toast('Session marked completed with ₹0 remaining!');
       await syncGroupsAndData();
       state.sessionEvents = await withToken((t) => loadSessionEvents(state.cfg, t, sid)).catch(() => state.sessionEvents);
     } catch (e) { toast(e.message); } finally { setBusy(false); }

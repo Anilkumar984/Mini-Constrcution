@@ -155,8 +155,20 @@ object BillingEngine {
         adjustmentOverride: BigDecimal? = null
     ): BillingResult {
         val elapsed = elapsedSeconds(session, now)
-        return calculate(
-            elapsedSeconds = elapsed,
+        val checkoutGraceSec = maxOf(session.snapGraceMinutes, 3) * 60L
+        val plannedSec = (session.plannedMinutes ?: 0) * 60L
+        val billableElapsed = if (
+            session.status.isLive &&
+            plannedSec > 0L &&
+            elapsed > plannedSec &&
+            elapsed <= plannedSec + checkoutGraceSec
+        ) {
+            plannedSec
+        } else {
+            elapsed
+        }
+        val calc = calculate(
+            elapsedSeconds = billableElapsed,
             pricingMethod = session.snapPricingMethod,
             rentalRate = MoneyUtils.bd(session.snapRentalRate),
             minimumCharge = MoneyUtils.bd(session.snapMinimumCharge),
@@ -169,6 +181,24 @@ object BillingEngine {
             paidAmount = MoneyUtils.bd(session.paidAmount),
             refundedAmount = MoneyUtils.bd(session.refundedAmount)
         )
+        return calc.copy(elapsedSeconds = elapsed)
+    }
+
+    /**
+     * Computes the expected 1-session charge for a session's planned duration (e.g. 15 min).
+     */
+    fun plannedChargeForSession(session: RentalSession): BigDecimal? {
+        val mins = session.plannedMinutes?.takeIf { it > 0 } ?: return null
+        return calculate(
+            elapsedSeconds = mins * 60L,
+            pricingMethod = session.snapPricingMethod,
+            rentalRate = MoneyUtils.bd(session.snapRentalRate),
+            minimumCharge = MoneyUtils.bd(session.snapMinimumCharge),
+            incrementMinutes = session.snapIncrementMinutes,
+            gracePeriodMinutes = session.snapGraceMinutes,
+            roundingMode = session.snapRoundingMode,
+            fixedPackageMinutes = session.snapFixedPackageMinutes
+        ).subtotal
     }
 
     /**

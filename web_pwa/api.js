@@ -192,6 +192,39 @@ export const updateSessionDetails = (cfg, token, sessionId, details) =>
     p_notes: (details.notes || '').trim()
   });
 
+export const adminUpdateClosedSession = (cfg, token, sessionId, details) =>
+  callRpc(cfg, token, 'admin_update_closed_session', {
+    p_session_id: sessionId,
+    p_customer_name: (details.customer_name || '').trim() || 'Walk-in Customer',
+    p_customer_phone: (details.customer_phone || '').trim() || null,
+    p_billable_minutes: Math.max(0, Math.floor(Number(details.billable_minutes || 0))),
+    p_subtotal_amount: Math.max(0, Number(details.subtotal_amount || 0)),
+    p_discount_amount: Math.max(0, Number(details.discount_amount || 0)),
+    p_adjustment_amount: Number(details.adjustment_amount || 0),
+    p_reason: (details.reason || '').trim()
+  });
+
+export const adminUpdatePayment = (cfg, token, paymentId, details) =>
+  callRpc(cfg, token, 'admin_update_payment', {
+    p_payment_id: paymentId,
+    p_amount: Number(details.amount || 0),
+    p_payment_method: details.payment_method || 'CASH',
+    p_payment_type: details.payment_type || 'PARTIAL',
+    p_reference_note: (details.reference_note || '').trim()
+  });
+
+export const adminDeletePayment = (cfg, token, paymentId, reason = '') =>
+  callRpc(cfg, token, 'admin_delete_payment', {
+    p_payment_id: paymentId,
+    p_reason: (reason || '').trim()
+  });
+
+export const waiveSessionBalance = (cfg, token, sessionId, reason = '') =>
+  callRpc(cfg, token, 'waive_session_balance', {
+    p_session_id: sessionId,
+    p_reason: (reason || '').trim()
+  });
+
 export const patchMemberRole = (cfg, token, memberId, role) =>
   apiRequest(cfg, `/rest/v1/group_members?id=eq.${encodeURIComponent(memberId)}`, {
     method: 'PATCH', token, body: { role }
