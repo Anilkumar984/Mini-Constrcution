@@ -276,12 +276,49 @@ class MiniZoneRepository(
 
     suspend fun fetchSettings(): BusinessSettings? {
         val groupId = currentGroupIdOnce() ?: return null
-        return withFreshToken { session -> api.fetchSettings(session.accessToken, groupId) }
+        val remote = withFreshToken { session -> api.fetchSettings(session.accessToken, groupId) }
+        if (remote != null) {
+            if (!remote.paymentQrUrl.isNullOrBlank() || remote.paymentUpiId.isNotBlank() || remote.paymentQrLabel.isNotBlank()) {
+                prefs.saveCachedPaymentQr(groupId, remote.paymentQrUrl, remote.paymentUpiId, remote.paymentQrLabel)
+                return remote
+            }
+            val (cachedUrl, cachedUpi, cachedLbl) = prefs.getCachedPaymentQr(groupId)
+            return if (!cachedUrl.isNullOrBlank() || cachedUpi.isNotBlank() || cachedLbl.isNotBlank()) {
+                remote.copy(
+                    paymentQrUrl = cachedUrl,
+                    paymentUpiId = cachedUpi,
+                    paymentQrLabel = cachedLbl
+                )
+            } else remote
+        }
+        return null
     }
 
     suspend fun updateSettings(settings: BusinessSettings) {
         requireOnline("Updating business settings")
         withFreshToken { session -> api.updateSettings(session.accessToken, settings) }
+    }
+
+    /**
+     * Saves the group's Payment QR both locally and to Supabase so every member sees it.
+     * Returns true if synced to Supabase cloud, false if saved locally only (migration pending).
+     */
+    suspend fun updatePaymentQr(qrUrl: String?, upiId: String, label: String): Boolean {
+        val groupId = currentGroupIdOnce() ?: error("No active business group selected.")
+        prefs.saveCachedPaymentQr(groupId, qrUrl, upiId, label)
+        if (!network.isOnlineNow()) return false
+        return try {
+            withFreshToken { session ->
+                api.updateGroupPaymentQr(session.accessToken, groupId, qrUrl, upiId, label)
+            }
+            true
+        } catch (err: Throwable) {
+            val msg = err.message.orEmpty().lowercase()
+            val missingMigration = msg.contains("update_group_payment_qr") ||
+                msg.contains("pgrst202") ||
+                msg.contains("payment_qr_url")
+            if (missingMigration) false else throw err
+        }
     }
 
     // ---- SYNC ----

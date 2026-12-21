@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,6 +33,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -59,6 +61,7 @@ import com.example.core.domain.BillingEngine
 import com.example.core.domain.PaymentMethod
 import com.example.core.domain.ToyStatus
 import com.example.ui.MainUiState
+import com.example.ui.components.PaymentQrDialog
 import com.example.ui.components.ToyCategoryIconBadge
 import com.example.ui.theme.MonoFontFamily
 
@@ -75,9 +78,11 @@ fun StartSessionScreen(
         plannedMinutes: Int?,
         advanceAmount: Double,
         advanceMethod: PaymentMethod
-    ) -> Unit
+    ) -> Unit,
+    onOpenPaymentQrSettings: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
+    var showQrDialog by remember { mutableStateOf(false) }
 
     val availableToys = remember(state.toys) { state.toys.filter { it.status == ToyStatus.AVAILABLE } }
     var selectedToyId by remember(preselectedToyId, availableToys) {
@@ -405,7 +410,33 @@ fun StartSessionScreen(
                                     FilterChip(
                                         selected = advanceMethod == method,
                                         onClick = { advanceMethod = method },
-                                        label = { Text(method.label) }
+                                        label = { Text(method.label) },
+                                        modifier = Modifier.testTag("advance_mode_${method.name.lowercase()}")
+                                    )
+                                }
+                            }
+                            if (advanceMethod == PaymentMethod.UPI) {
+                                val hasQr = !state.settings?.paymentQrUrl.isNullOrBlank()
+                                Button(
+                                    onClick = { showQrDialog = true },
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("start_session_show_qr_button")
+                                ) {
+                                    Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (effectiveAdvanceAmount > 0.0) "Show Payment QR (${MoneyUtils.formatInr(effectiveAdvanceAmount)})"
+                                        else "Show Payment QR"
+                                    )
+                                }
+                                if (!hasQr) {
+                                    Text(
+                                        text = if (state.myRole.canManageTeam) {
+                                            "Tip: Upload your shop UPI QR once in Settings → Payment QR & Alarm."
+                                        } else {
+                                            "Ask your Admin or Owner to upload the UPI QR in Settings."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -503,5 +534,17 @@ fun StartSessionScreen(
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showQrDialog) {
+        PaymentQrDialog(
+            settings = state.settings,
+            groupName = state.activeGroup?.name.orEmpty(),
+            amountDue = effectiveAdvanceAmount.takeIf { it > 0.009 },
+            title = if (effectiveAdvanceAmount > 0.009) "Scan & Pay Advance" else "Quick Payment QR",
+            canManageQr = state.myRole.canManageTeam,
+            onManageQr = onOpenPaymentQrSettings,
+            onDismiss = { showQrDialog = false }
+        )
     }
 }

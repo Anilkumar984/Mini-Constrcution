@@ -2,21 +2,22 @@
 import {
   adminDeletePayment, adminUpdateClosedSession, adminUpdatePayment,
   callRpc, getOrCreateGroupInvite, insertBackupLog, insertExpense, loadGroupSnapshot, loadGroups,
-  loadSessionEvents, patchBusinessSettings, patchMemberRole, refreshSession, sendPasswordReset,
-  setToyStatus, signIn, signOut, signUp, updateMemberDisplayName, updateSessionDetails, upsertToy,
-  waiveSessionBalance
+  loadSessionEvents, patchBusinessSettings, patchMemberRole,
+  refreshSession, sendPasswordReset, setToyStatus, signIn, signOut, signUp, updateGroupPaymentQr,
+  updateMemberDisplayName, updateSessionDetails, upsertToy, waiveSessionBalance
 } from './api.js';
 import { downloadCsvExport, downloadExcelExport } from './export.js';
 import {
-  DEFAULT_FONT_SCALE, DEFAULT_ICON_SCALE, MAX_FONT_SCALE, MAX_ICON_SCALE, MIN_FONT_SCALE, MIN_ICON_SCALE,
-  calculateBill, el, generateInviteCode, iconSvg, isLiveStatus, playBeep, roleCaps, roleLabel, todayKolkata, vehicleBadge
+  DEFAULT_ALARM_PREFS, DEFAULT_FONT_SCALE, DEFAULT_ICON_SCALE, MAX_FONT_SCALE, MAX_ICON_SCALE, MIN_FONT_SCALE, MIN_ICON_SCALE,
+  calculateBill, el, fmtClock, fmtInr, generateInviteCode, getAlarmToneMeta, iconSvg, isLiveStatus, previewAlarmTone, roleCaps, roleLabel,
+  startAlarmLoop, stopAlarmLoop, todayKolkata, vehicleBadge
 } from './utils.js';
 import {
   renderAppearance, renderAuditLogs, renderAuth, renderBackup, renderBusinessSettings, renderExpenses,
-  renderGroupOnboarding, renderReports, renderSettings, renderSetup, renderTeam
+  renderGroupOnboarding, renderPaymentQr, renderReports, renderSettings, renderSetup, renderTeam
 } from './views_admin.js';
 import {
-  renderDashboard, renderSessionDetail, renderSessions, renderStartSession, renderToys
+  openPaymentQrModal, renderDashboard, renderSessionDetail, renderSessions, renderStartSession, renderToys
 } from './views_ops.js';
 
 const LS_CFG = 'mcz_supabase_cfg';
@@ -25,6 +26,8 @@ const LS_THEME = 'mcz_theme_prefs';
 const LS_GROUP = 'mcz_active_group';
 const LS_DRAFTS = 'mcz_offline_drafts';
 const LS_FRAME = 'mcz_apk_frame';
+const LS_QR_CACHE = 'mcz_payment_qr_cache';
+const LS_ALARM_PREFS = 'mcz_alarm_prefs';
 
 const TOP_TABS = [
   { id: 'home', label: 'Home' },
@@ -87,7 +90,11 @@ const state = {
   online: navigator.onLine,
   busy: false,
   nowMs: Date.now(),
-  alertedKeys: new Set()
+  alertedKeys: new Set(),
+  ringingSessionIds: new Set(),
+  isTestAlarm: false,
+  alarmPlaying: false,
+  alarmPrefs: { ...DEFAULT_ALARM_PREFS, ...(loadJson(LS_ALARM_PREFS, {}) || {}) }
 };
 
 let toastTimer;
@@ -200,7 +207,21 @@ async function syncGroupsAndData() {
     if (state.activeGroup) {
       const snap = await withToken((t) => loadGroupSnapshot(state.cfg, t, state.activeGroup.id));
       snap.invitations = (snap.invitations || []).slice(0, 1);
+      const qrMap = loadJson(LS_QR_CACHE, {});
+      if (snap.settings) {
+        if (snap.settings.payment_qr_url || snap.settings.payment_upi_id || snap.settings.payment_qr_label) {
+          qrMap[state.activeGroup.id] = {
+            payment_qr_url: snap.settings.payment_qr_url || null,
+            payment_upi_id: snap.settings.payment_upi_id || '',
+            payment_qr_label: snap.settings.payment_qr_label || ''
+          };
+          saveJson(LS_QR_CACHE, qrMap);
+        } else if (qrMap[state.activeGroup.id]) {
+          snap.settings = { ...snap.settings, ...qrMap[state.activeGroup.id] };
+        }
+      }
       Object.assign(state, snap);
+      pruneRingingSessions();
     }
   } catch (err) {
     toast(err.message);
@@ -327,6 +348,11 @@ const actions = {
     state.groupId = '';
     state.route = 'home';
     state.history = [];
+    state.alertedKeys.clear();
+    state.ringingSessionIds.clear();
+    state.isTestAlarm = false;
+    state.alarmPlaying = false;
+    stopAlarmLoop();
     localStorage.removeItem(LS_AUTH);
     localStorage.removeItem(LS_GROUP);
     rerender();
@@ -414,6 +440,7 @@ const actions = {
     } catch (e) { toast(e.message); } finally { setBusy(false); }
   },
   pauseSession: async (sid) => {
+    actions.stopAlarm(sid);
     try {
       setBusy(true);
       await withToken((t) => callRpc(state.cfg, t, 'pause_rental_session', { p_session_id: sid }));
@@ -430,6 +457,7 @@ const actions = {
     } catch (e) { toast(e.message); } finally { setBusy(false); }
   },
   extendSession: async (sid, extraMins) => {
+    actions.stopAlarm(sid);
     try {
       setBusy(true);
       await withToken((t) => callRpc(state.cfg, t, 'extend_rental_session', { p_session_id: sid, p_extra_minutes: extraMins }));
@@ -438,6 +466,7 @@ const actions = {
     } catch (e) { toast(e.message); } finally { setBusy(false); }
   },
   stopSession: async (sid, discount, adj, reason) => {
+    actions.stopAlarm(sid);
     try {
       setBusy(true);
       await withToken((t) => callRpc(state.cfg, t, 'stop_rental_session', {
@@ -449,6 +478,7 @@ const actions = {
     } catch (e) { toast(e.message); } finally { setBusy(false); }
   },
   stopSessionWithPayment: async (sid, amount, method, discount, adj, reason) => {
+    actions.stopAlarm(sid);
     try {
       setBusy(true);
       if (Number(amount || 0) > 0) {
@@ -683,6 +713,115 @@ const actions = {
       actions.goBack();
     } catch (e) { toast(e.message); } finally { setBusy(false); }
   },
+  savePaymentQr: async (qrUrl, upiId, label) => {
+    if (!state.activeGroup) return;
+    const cleanUrl = qrUrl && String(qrUrl).trim() ? String(qrUrl).trim() : null;
+    const cleanUpi = String(upiId || '').trim();
+    const cleanLabel = String(label || '').trim();
+    const qrMap = loadJson(LS_QR_CACHE, {});
+    if (!cleanUrl && !cleanUpi && !cleanLabel) {
+      delete qrMap[state.activeGroup.id];
+    } else {
+      qrMap[state.activeGroup.id] = {
+        payment_qr_url: cleanUrl,
+        payment_upi_id: cleanUpi,
+        payment_qr_label: cleanLabel
+      };
+    }
+    saveJson(LS_QR_CACHE, qrMap);
+    state.settings = {
+      ...(state.settings || { group_id: state.activeGroup.id, business_name: state.activeGroup.name }),
+      payment_qr_url: cleanUrl,
+      payment_upi_id: cleanUpi,
+      payment_qr_label: cleanLabel
+    };
+    if (!navigator.onLine) {
+      toast('Saved on this device (offline). Sync when online.');
+      return rerender();
+    }
+    try {
+      setBusy(true);
+      await withToken((t) => updateGroupPaymentQr(state.cfg, t, state.activeGroup.id, cleanUrl, cleanUpi, cleanLabel));
+      toast(cleanUrl ? 'Payment QR saved & synced to every team device!' : 'Payment QR removed for the entire team.');
+      await syncGroupsAndData();
+    } catch (e) {
+      const msg = String(e?.message || '').toLowerCase();
+      if (msg.includes('update_group_payment_qr') || msg.includes('pgrst202') || msg.includes('payment_qr_url')) {
+        toast('Saved on this device. Run 006_payment_qr.sql in Supabase SQL Editor to show it everywhere.');
+      } else {
+        toast(e.message);
+      }
+    } finally {
+      setBusy(false);
+    }
+  },
+  copyText: async (text, label = 'Copied') => {
+    try { await navigator.clipboard.writeText(text); toast(`${label}: ${text}`); } catch { toast(text); }
+  },
+  previewQr: (overrideSettings) => {
+    openPaymentQrModal({ state, actions, rerender }, { title: 'Payment QR Preview', overrideSettings });
+  },
+  stopAlarm: (sid = null) => {
+    if (sid) {
+      state.ringingSessionIds.delete(sid);
+    } else {
+      state.ringingSessionIds.clear();
+      state.isTestAlarm = false;
+    }
+    if (state.ringingSessionIds.size === 0 && !state.isTestAlarm) {
+      state.alarmPlaying = false;
+      stopAlarmLoop();
+    }
+    renderAlarmBanner();
+    const modalOpen = document.getElementById('modal-root')?.innerHTML !== '';
+    if (!modalOpen && (state.route === 'payment_qr' || state.route === 'session_detail')) {
+      rerender();
+    }
+  },
+  updateAlarmPrefs: (patch, skipRerender = false) => {
+    state.alarmPrefs = {
+      ...DEFAULT_ALARM_PREFS,
+      ...state.alarmPrefs,
+      ...patch
+    };
+    state.alarmPrefs.volumePercent = Math.min(100, Math.max(10, Number(state.alarmPrefs.volumePercent) || 100));
+    saveJson(LS_ALARM_PREFS, state.alarmPrefs);
+    renderAlarmBanner();
+    if (!skipRerender) rerender();
+  },
+  previewAlarmTone: (toneId) => {
+    actions.updateAlarmPrefs({ tone: toneId }, true);
+    state.isTestAlarm = true;
+    previewAlarmTone(toneId, state.alarmPrefs, (playing) => {
+      state.alarmPlaying = playing;
+      if (!playing) state.isTestAlarm = false;
+      renderAlarmBanner();
+      const modalOpen = document.getElementById('modal-root')?.innerHTML !== '';
+      if (!modalOpen && state.route === 'payment_qr') rerender();
+    });
+    renderAlarmBanner();
+    if (state.route === 'payment_qr') rerender();
+  },
+  testAlarm: () => {
+    if (state.alarmPlaying) {
+      actions.stopAlarm(null);
+      toast('Alarm stopped.');
+      return;
+    }
+    state.isTestAlarm = true;
+    const toneMeta = getAlarmToneMeta(state.alarmPrefs.tone);
+    const volLbl = state.alarmPrefs.maxVolumeBoost ? 'MAX BOOST' : `${state.alarmPrefs.volumePercent}%`;
+    startAlarmLoop(4, (playing) => {
+      state.alarmPlaying = playing;
+      if (!playing) state.isTestAlarm = false;
+      renderAlarmBanner();
+      const modalOpen = document.getElementById('modal-root')?.innerHTML !== '';
+      if (!modalOpen && state.route === 'payment_qr') rerender();
+    }, () => state.alarmPrefs);
+    toast(`Playing ${toneMeta.label} (${volLbl})… Tap Stop Alarm to silence.`);
+    renderAlarmBanner();
+    if (state.route === 'payment_qr') rerender();
+  },
   setBackupSchedule: async (sched) => {
     if (!state.activeGroup) return;
     try {
@@ -758,23 +897,27 @@ function rerender(preserveFocus = false) {
   if (!state.cfg) {
     app.classList.add('auth-shell');
     renderChrome(false);
+    renderAlarmBanner();
     renderSetup(ctx).forEach((n) => n && app.appendChild(n));
     return;
   }
   if (!state.auth) {
     app.classList.add('auth-shell');
     renderChrome(false);
+    renderAlarmBanner();
     renderAuth(ctx).forEach((n) => n && app.appendChild(n));
     return;
   }
   if (!state.activeGroup) {
     renderChrome(false);
+    renderAlarmBanner();
     renderGroupOnboarding(ctx).forEach((n) => n && app.appendChild(n));
     return;
   }
 
   const showChrome = TOP_TABS.some((t) => t.id === state.route);
   renderChrome(showChrome);
+  renderAlarmBanner();
 
   const views = {
     home: renderDashboard,
@@ -789,7 +932,8 @@ function rerender(preserveFocus = false) {
     backup: renderBackup,
     business: renderBusinessSettings,
     audit: renderAuditLogs,
-    appearance: renderAppearance
+    appearance: renderAppearance,
+    payment_qr: renderPaymentQr
   };
   const nodes = (views[state.route] || renderDashboard)(ctx) || [];
   nodes.forEach((n) => n && app.appendChild(n));
@@ -808,21 +952,135 @@ window.addEventListener('online', () => { state.online = true; rerender(); syncG
 window.addEventListener('offline', () => { state.online = false; rerender(); });
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
-// 1-second live timer tick & completion alert beep
+function pruneRingingSessions() {
+  if (!state.ringingSessionIds.size) return;
+  for (const id of [...state.ringingSessionIds]) {
+    const s = state.sessions.find((x) => x.id === id);
+    const pm = Number(s?.planned_minutes || 0);
+    if (!s || s.status !== 'ACTIVE' || pm <= 0 || calculateBill(s, state.nowMs).sec < pm * 60) {
+      state.ringingSessionIds.delete(id);
+    }
+  }
+  if (state.ringingSessionIds.size === 0 && !state.isTestAlarm && state.alarmPlaying) {
+    state.alarmPlaying = false;
+    stopAlarmLoop();
+  }
+}
+
+function renderAlarmBanner() {
+  const banner = document.getElementById('alarm-banner');
+  if (!banner) return;
+  if (!state.auth || !state.activeGroup || (!state.isTestAlarm && state.ringingSessionIds.size === 0)) {
+    banner.classList.add('hidden');
+    banner.innerHTML = '';
+    return;
+  }
+
+  banner.classList.remove('hidden');
+  banner.innerHTML = '';
+
+  const flashCls = state.alarmPrefs.redAlertFlash ? 'red-alert-flash' : '';
+
+  if (state.isTestAlarm && state.ringingSessionIds.size === 0) {
+    const toneMeta = getAlarmToneMeta(state.alarmPrefs.tone);
+    const volLbl = state.alarmPrefs.maxVolumeBoost ? 'MAX BOOST' : `${state.alarmPrefs.volumePercent}%`;
+    banner.appendChild(el('div', { class: `alarm-banner-card ${flashCls}`.trim() }, [
+      el('div', { class: 'alarm-banner-head' }, [
+        el('div', { class: 'alarm-banner-title' }, [
+          el('span', { class: 'alarm-bell-wrap' }, [iconSvg('bell', 22)]),
+          el('div', { style: 'min-width:0' }, [
+            el('div', { class: 'alarm-banner-kicker', text: 'RED ALERT • SOUND TEST' }),
+            el('div', { class: 'alarm-banner-name', text: `${toneMeta.label} • ${volLbl}` })
+          ])
+        ]),
+        el('button', {
+          class: 'btn alarm-stop-btn sm',
+          onClick: () => actions.stopAlarm(null)
+        }, [iconSvg('bellOff', 16), 'Stop Alarm'])
+      ])
+    ]));
+    return;
+  }
+
+  const ringing = [...state.ringingSessionIds]
+    .map((id) => state.sessions.find((s) => s.id === id))
+    .filter(Boolean);
+  if (!ringing.length) {
+    banner.classList.add('hidden');
+    return;
+  }
+
+  const primary = ringing.find((s) => s.id === state.detailSessionId) || ringing[0];
+  const moreCount = Math.max(0, ringing.length - 1);
+  const calc = calculateBill(primary, state.nowMs);
+  const planned = Number(primary.planned_minutes || 0);
+  const overtimeSec = Math.max(0, calc.sec - planned * 60);
+  const caps = roleCaps(state.activeGroup?.role);
+
+  banner.appendChild(el('div', { class: `alarm-banner-card ${flashCls}`.trim() }, [
+    el('div', { class: 'alarm-banner-head' }, [
+      el('div', { class: 'alarm-banner-title' }, [
+        el('span', { class: 'alarm-bell-wrap' }, [iconSvg('bell', 22)]),
+        el('div', { style: 'min-width:0;flex:1' }, [
+          el('span', { class: 'alarm-badge-pill', text: moreCount > 0 ? `TOY TIME UP! (+${moreCount} more)` : 'TOY TIME UP!' }),
+          el('div', { class: 'alarm-banner-name', style: 'margin-top:3px', text: `${primary.snap_toy_name} • ${primary.customer_name || 'Walk-in'} • ${fmtInr(calc.total)}` })
+        ])
+      ]),
+      el('span', { class: 'alarm-banner-overtime', text: `+${fmtClock(overtimeSec)}` })
+    ]),
+    el('div', { class: 'alarm-banner-actions' }, [
+      el('button', {
+        class: 'btn alarm-stop-btn',
+        onClick: () => actions.stopAlarm(moreCount > 0 ? null : primary.id)
+      }, [iconSvg('bellOff', 16), moreCount > 0 ? 'Stop All' : 'Stop Alarm']),
+      caps.canOperateSessions ? el('button', {
+        class: 'btn alarm-pause-btn',
+        text: 'Pause',
+        onClick: () => actions.pauseSession(primary.id)
+      }) : null,
+      caps.canOperateSessions ? el('button', {
+        class: 'btn alarm-end-btn',
+        text: 'Stop',
+        onClick: () => { actions.stopAlarm(primary.id); actions.openSession(primary.id); }
+      }) : null
+    ]),
+    caps.canOperateSessions ? el('div', { class: 'alarm-extend-row' }, [
+      el('span', { class: 'lbl', text: 'Extend:' }),
+      ...[5, 10, 15, 30].map((m) => el('button', {
+        class: 'alarm-ext-chip',
+        text: `+${m}m`,
+        onClick: () => actions.extendSession(primary.id, m)
+      }))
+    ]) : null
+  ]));
+}
+
+// 1-second live timer tick & looping escalating completion alarm
 setInterval(() => {
   if (!state.auth || !state.activeGroup) return;
   state.nowMs = Date.now();
-  let beeped = false;
+  pruneRingingSessions();
+  let newlyExpired = false;
   state.sessions.filter((s) => isLiveStatus(s.status) && s.status === 'ACTIVE' && Number(s.planned_minutes || 0) > 0).forEach((s) => {
     const sec = calculateBill(s, state.nowMs).sec;
     const key = `${s.id}:${s.planned_minutes}`;
     if (sec >= Number(s.planned_minutes) * 60 && !state.alertedKeys.has(key)) {
       state.alertedKeys.add(key);
-      beeped = true;
-      toast(`⏰ Time's up for ${s.snap_toy_name}!`);
+      state.ringingSessionIds.add(s.id);
+      newlyExpired = true;
+      toast(`🔴 Time's up for ${s.snap_toy_name}!`);
     }
   });
-  if (beeped) playBeep();
+  if (newlyExpired && !state.alarmPlaying) {
+    startAlarmLoop(state.alarmPrefs.repeatCycles || 12, (playing) => {
+      state.alarmPlaying = playing;
+      if (!playing) state.isTestAlarm = false;
+      renderAlarmBanner();
+      const modalOpen = document.getElementById('modal-root')?.innerHTML !== '';
+      if (!modalOpen && state.route === 'payment_qr') rerender();
+    }, () => state.alarmPrefs);
+  }
+  renderAlarmBanner();
   const modalOpen = document.getElementById('modal-root').innerHTML !== '';
   if (!modalOpen && (state.route === 'home' || state.route === 'sessions' || state.route === 'session_detail')) {
     rerender();

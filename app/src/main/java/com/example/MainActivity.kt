@@ -8,9 +8,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -68,10 +70,12 @@ import com.example.feature.sessions.StartSessionScreen
 import com.example.feature.settings.AppearanceSettingsScreen
 import com.example.feature.settings.AuditLogsScreen
 import com.example.feature.settings.BusinessSettingsScreen
+import com.example.feature.settings.PaymentQrScreen
 import com.example.feature.settings.SettingsScreen
 import com.example.feature.team.TeamScreen
 import com.example.feature.toys.ToysScreen
 import com.example.ui.MainViewModel
+import com.example.ui.components.TimeUpAlarmBanner
 import com.example.ui.theme.LocalIconScale
 import com.example.ui.theme.MiniConstructionTheme
 
@@ -89,6 +93,7 @@ object AppRoutes {
     const val BUSINESS_SETTINGS = "business_settings"
     const val AUDIT_LOGS = "audit_logs"
     const val APPEARANCE = "appearance"
+    const val PAYMENT_QR = "payment_qr"
 }
 
 private data class TopTab(
@@ -285,11 +290,23 @@ private fun MiniConstructionRoot(
                     }
                 }
 
-                NavHost(
-                    navController = navController,
-                    startDestination = AppRoutes.HOME,
-                    modifier = Modifier.weight(1f)
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    TimeUpAlarmBanner(
+                        state = state,
+                        onStopAlarm = vm::stopAlarm,
+                        onExtend = vm::extendSession,
+                        onPause = vm::pauseSession,
+                        onOpenAndStop = { sid ->
+                            navController.navigate("${AppRoutes.SESSION_DETAIL}/$sid") {
+                                launchSingleTop = true
+                            }
+                        }
+                    )
+                    NavHost(
+                        navController = navController,
+                        startDestination = AppRoutes.HOME,
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    ) {
                     composable(AppRoutes.HOME) {
                         DashboardScreen(
                             state = state,
@@ -303,7 +320,8 @@ private fun MiniConstructionRoot(
                             },
                             onOpenToys = { navController.navigate(AppRoutes.TOYS) },
                             onRetryDrafts = { state.drafts.forEach { vm.retryDraft(it) } },
-                            onExtendSession = vm::extendSession
+                            onExtendSession = vm::extendSession,
+                            onOpenPaymentQrSettings = { navController.navigate(AppRoutes.PAYMENT_QR) }
                         )
                     }
                     composable(AppRoutes.SESSIONS) {
@@ -313,7 +331,8 @@ private fun MiniConstructionRoot(
                             onOpenSession = { sid -> navController.navigate("${AppRoutes.SESSION_DETAIL}/$sid") },
                             onPause = vm::pauseSession,
                             onResume = vm::resumeSession,
-                            onWaiveBalance = vm::waiveSessionBalance
+                            onWaiveBalance = vm::waiveSessionBalance,
+                            onOpenPaymentQrSettings = { navController.navigate(AppRoutes.PAYMENT_QR) }
                         )
                     }
                     composable(AppRoutes.TOYS) {
@@ -343,9 +362,21 @@ private fun MiniConstructionRoot(
                             onOpenBusinessSettings = { navController.navigate(AppRoutes.BUSINESS_SETTINGS) },
                             onOpenAuditLogs = { navController.navigate(AppRoutes.AUDIT_LOGS) },
                             onOpenAppearance = { navController.navigate(AppRoutes.APPEARANCE) },
+                            onOpenPaymentQr = { navController.navigate(AppRoutes.PAYMENT_QR) },
                             onSelectGroup = vm::selectGroup,
                             onSetPwaUrl = vm::setPwaUrl,
                             onSignOut = vm::signOut
+                        )
+                    }
+                    composable(AppRoutes.PAYMENT_QR) {
+                        PaymentQrScreen(
+                            state = state,
+                            onBack = { navController.popBackStack() },
+                            onSaveQr = { url, upi, label -> vm.updatePaymentQr(url, upi, label) },
+                            onTestAlarm = vm::testTimeUpAlarm,
+                            onStopAlarm = { vm.stopAlarm(null) },
+                            onUpdateAlarmPrefs = vm::updateAlarmPreferences,
+                            onPreviewAlarmTone = vm::previewAlarmTone
                         )
                     }
                     composable(AppRoutes.APPEARANCE) {
@@ -376,7 +407,8 @@ private fun MiniConstructionRoot(
                                         popUpTo(AppRoutes.HOME)
                                     }
                                 }
-                            }
+                            },
+                            onOpenPaymentQrSettings = { navController.navigate(AppRoutes.PAYMENT_QR) }
                         )
                     }
                     composable(
@@ -400,7 +432,9 @@ private fun MiniConstructionRoot(
                             onAdminUpdateClosedSession = vm::adminUpdateClosedSession,
                             onAdminUpdatePayment = vm::adminUpdatePayment,
                             onAdminDeletePayment = vm::adminDeletePayment,
-                            onWaiveBalance = vm::waiveSessionBalance
+                            onWaiveBalance = vm::waiveSessionBalance,
+                            onOpenPaymentQrSettings = { navController.navigate(AppRoutes.PAYMENT_QR) },
+                            onStopAlarm = { sid -> vm.stopAlarm(sid) }
                         )
                     }
                     composable(AppRoutes.EXPENSES) {
@@ -440,6 +474,7 @@ private fun MiniConstructionRoot(
                     }
                     composable(AppRoutes.AUDIT_LOGS) {
                         AuditLogsScreen(state = state, onBack = { navController.popBackStack() })
+                    }
                     }
                 }
             }

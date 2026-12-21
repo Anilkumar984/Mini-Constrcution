@@ -24,9 +24,11 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoneyOff
 import androidx.compose.material.icons.outlined.MoreTime
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Button
@@ -67,6 +69,7 @@ import com.example.core.domain.PaymentRecord
 import com.example.core.domain.PaymentType
 import com.example.core.domain.SessionStatus
 import com.example.ui.MainUiState
+import com.example.ui.components.PaymentQrDialog
 import com.example.ui.components.SessionStatusChip
 import com.example.ui.components.ToyCategoryIconBadge
 import com.example.ui.theme.MonoFontFamily
@@ -90,7 +93,9 @@ fun ActiveSessionDetailScreen(
     onAdminUpdateClosedSession: (String, String, String, Int, Double, Double, Double, String) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onAdminUpdatePayment: (String, String, Double, PaymentMethod, PaymentType, String) -> Unit = { _, _, _, _, _, _ -> },
     onAdminDeletePayment: (String, String, String) -> Unit = { _, _, _ -> },
-    onWaiveBalance: (String, String) -> Unit = { _, _ -> }
+    onWaiveBalance: (String, String) -> Unit = { _, _ -> },
+    onOpenPaymentQrSettings: () -> Unit = {},
+    onStopAlarm: (String) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -106,6 +111,8 @@ fun ActiveSessionDetailScreen(
     var showAdminClosedEditDialog by remember { mutableStateOf(false) }
     var showWaiveDialog by remember { mutableStateOf(false) }
     var editingPayment by remember { mutableStateOf<PaymentRecord?>(null) }
+    var showQrDialog by remember { mutableStateOf(false) }
+    var qrAmountToShow by remember { mutableStateOf<Double?>(null) }
 
     LaunchedEffect(sessionId) { onLoadEvents(sessionId) }
 
@@ -202,6 +209,49 @@ fun ActiveSessionDetailScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (session.id in state.ringingSessionIds) {
+                                Button(
+                                    onClick = { onStopAlarm(session.id) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color.White,
+                                        contentColor = MaterialTheme.colorScheme.error
+                                    ),
+                                    modifier = Modifier.testTag("detail_stop_alarm_button")
+                                ) {
+                                    Icon(Icons.Outlined.NotificationsOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Stop Alarm", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (state.myRole.canOperateSessions) {
+                                OutlinedButton(
+                                    onClick = { onPause(session.id) },
+                                    enabled = state.isOnline && !state.isBusy,
+                                    modifier = Modifier.testTag("detail_timeup_pause_button")
+                                ) {
+                                    Icon(Icons.Outlined.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Pause")
+                                }
+                                Button(
+                                    onClick = {
+                                        onStopAlarm(session.id)
+                                        showStopDialog = true
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                    enabled = state.isOnline && !state.isBusy,
+                                    modifier = Modifier.testTag("detail_timeup_stop_button")
+                                ) {
+                                    Icon(Icons.Outlined.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Stop & Settle")
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -443,6 +493,20 @@ fun ActiveSessionDetailScreen(
                 }
             }
 
+            if (bal.toDouble() > 0.009) {
+                OutlinedButton(
+                    onClick = {
+                        qrAmountToShow = bal.toDouble()
+                        showQrDialog = true
+                    },
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("session_show_qr_full_button")
+                ) {
+                    Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Pay Remaining via UPI QR (${MoneyUtils.formatInr(bal)})")
+                }
+            }
+
             if (!session.status.isLive && bal.toDouble() > 0.009 && state.myRole.canOperateSessions) {
                 OutlinedButton(
                     onClick = { showWaiveDialog = true },
@@ -572,6 +636,10 @@ fun ActiveSessionDetailScreen(
             onCollectAndComplete = { amount, method, discount, adjust, reason ->
                 onStopWithPayment(session.id, amount, method, discount, adjust, reason)
                 showStopDialog = false
+            },
+            onShowQr = { amt ->
+                qrAmountToShow = amt.takeIf { it > 0.009 }
+                showQrDialog = true
             }
         )
     }
@@ -616,6 +684,10 @@ fun ActiveSessionDetailScreen(
                 }
             } else null,
             onDismiss = { showPaymentDialog = false },
+            onShowQr = { amt ->
+                qrAmountToShow = amt.takeIf { it > 0.009 }
+                showQrDialog = true
+            },
             onConfirm = { amount, method, note ->
                 onRecordPayment(session.id, amount, method, note)
                 showPaymentDialog = false
@@ -683,6 +755,18 @@ fun ActiveSessionDetailScreen(
                 onWaiveBalance(session.id, reason)
                 showWaiveDialog = false
             }
+        )
+    }
+
+    if (showQrDialog) {
+        PaymentQrDialog(
+            settings = state.settings,
+            groupName = state.activeGroup?.name.orEmpty(),
+            amountDue = qrAmountToShow,
+            title = if (qrAmountToShow != null) "Scan & Pay Remaining" else "Quick Payment QR",
+            canManageQr = state.myRole.canManageTeam,
+            onManageQr = onOpenPaymentQrSettings,
+            onDismiss = { showQrDialog = false }
         )
     }
 }

@@ -5,6 +5,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.MiniConstructionApp
 import com.example.core.backup.BackupWorker
+import com.example.core.common.AlarmPreferences
+import com.example.core.common.AlarmTone
 import com.example.core.common.TimezoneUtils
 import com.example.core.database.PendingDraft
 import com.example.core.domain.AuditLogRecord
@@ -97,7 +99,11 @@ data class MainUiState(
     val customStartDate: LocalDate = TimezoneUtils.todayKolkata().minusDays(6),
     val customEndDate: LocalDate = TimezoneUtils.todayKolkata(),
     val reportSummary: ReportSummary? = null,
-    val nowInstant: Instant = Instant.now()
+    val nowInstant: Instant = Instant.now(),
+    val ringingSessionIds: Set<String> = emptySet(),
+    val isAlarmRinging: Boolean = false,
+    val isTestAlarmPlaying: Boolean = false,
+    val alarmPrefs: AlarmPreferences = AlarmPreferences()
 ) {
     val myRole: UserRole get() = activeGroup?.myRole ?: UserRole.VIEWER
     val isOnline: Boolean get() = connectionStatus != ConnectionStatus.OFFLINE
@@ -130,21 +136,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun checkSessionCompletionAlerts(now: Instant) {
-        val live = _state.value.sessions.filter { it.status == SessionStatus.ACTIVE && (it.plannedMinutes ?: 0) > 0 }
-        for (session in live) {
+        val currentState = _state.value
+        val activeSessions = currentState.sessions.filter { it.status == SessionStatus.ACTIVE && (it.plannedMinutes ?: 0) > 0 }
+        val activeById = activeSessions.associateBy { it.id }
+
+        // Automatically clear any ringing session that was paused, stopped, or extended (even on another device)
+        val staleRinging = currentState.ringingSessionIds.filter { sid ->
+            val s = activeById[sid] ?: return@filter true
+            val planned = s.plannedMinutes ?: return@filter true
+            BillingEngine.elapsedSeconds(s, now) < planned * 60L
+        }
+        if (staleRinging.isNotEmpty()) {
+            val remaining = currentState.ringingSessionIds - staleRinging.toSet()
+            _state.update { it.copy(ringingSessionIds = remaining) }
+            if (remaining.isEmpty() && !_state.value.isTestAlarmPlaying) {
+                audioAlert.stopAlarm()
+            }
+        }
+
+        // Trigger alarm loop when any active session crosses its planned play time
+        val newlyExpired = mutableListOf<RentalSession>()
+        for (session in activeSessions) {
             val planned = session.plannedMinutes ?: continue
             val elapsedSec = BillingEngine.elapsedSeconds(session, now)
             val targetSec = planned * 60L
             val alertKey = "${session.id}:$planned"
             if (elapsedSec >= targetSec && !alertedSessionTimes.contains(alertKey)) {
                 alertedSessionTimes.add(alertKey)
-                audioAlert.playCompletionBeep()
-                _state.update {
-                    it.copy(
-                        infoMessage = "⏰ Time's up for ${session.snapToyName} (${session.customerName})! Tap to extend or stop."
-                    )
-                }
+                newlyExpired.add(session)
             }
+        }
+        if (newlyExpired.isNotEmpty()) {
+            val newIds = newlyExpired.map { it.id }.toSet()
+            _state.update {
+                it.copy(
+                    ringingSessionIds = it.ringingSessionIds + newIds,
+                    isTestAlarmPlaying = false
+                )
+            }
+            audioAlert.startAlarmLoop()
         }
     }
 
@@ -217,6 +247,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.lastSyncAt.collectLatest { ts ->
                 _state.update { it.copy(lastSyncAt = ts) }
+            }
+        }
+        viewModelScope.launch {
+            audioAlert.isRinging.collectLatest { ringing ->
+                _state.update { cur ->
+                    cur.copy(
+                        isAlarmRinging = ringing,
+                        isTestAlarmPlaying = if (ringing) cur.isTestAlarmPlaying else false
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            audioAlert.preferences.collectLatest { prefs ->
+                _state.update { it.copy(alarmPrefs = prefs) }
             }
         }
     }
@@ -417,6 +462,92 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(settings = settings) }
     }
 
+    fun updatePaymentQr(
+        qrUrl: String?,
+        upiId: String,
+        label: String,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, infoMessage = null) }
+            runCatching {
+                repo.updatePaymentQr(qrUrl, upiId, label)
+            }.onSuccess { syncedCloud ->
+                val current = _state.value.settings
+                val updated = current?.copy(
+                    paymentQrUrl = qrUrl?.takeIf { it.isNotBlank() },
+                    paymentUpiId = upiId.trim(),
+                    paymentQrLabel = label.trim()
+                )
+                val msg = when {
+                    qrUrl.isNullOrBlank() && syncedCloud -> "Payment QR removed for the entire team."
+                    qrUrl.isNullOrBlank() -> "Payment QR removed locally. Run 006_payment_qr.sql in Supabase to sync across all devices."
+                    syncedCloud -> "Payment QR saved & synced to every team device!"
+                    else -> "Saved on this device. Run 006_payment_qr.sql in Supabase SQL Editor to show it on every device."
+                }
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        settings = updated ?: it.settings,
+                        infoMessage = msg
+                    )
+                }
+                onDone()
+            }.onFailure { err ->
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not save Payment QR.") }
+            }
+        }
+    }
+
+    fun updateAlarmPreferences(transform: (AlarmPreferences) -> AlarmPreferences) {
+        audioAlert.updatePreferences(transform)
+    }
+
+    fun previewAlarmTone(tone: AlarmTone) {
+        audioAlert.updatePreferences { it.copy(tone = tone) }
+        _state.update {
+            it.copy(
+                isTestAlarmPlaying = true,
+                infoMessage = "Previewing ${tone.label}…"
+            )
+        }
+        audioAlert.previewTone(tone)
+    }
+
+    fun testTimeUpAlarm() {
+        if (_state.value.isAlarmRinging && _state.value.isTestAlarmPlaying) {
+            stopAlarm(null)
+            return
+        }
+        val prefs = _state.value.alarmPrefs
+        _state.update {
+            it.copy(
+                isTestAlarmPlaying = true,
+                infoMessage = "Playing ${prefs.tone.label} (${if (prefs.maxVolumeBoost) "MAX" else "${prefs.volumePercent}%"}). Tap Stop Alarm anytime."
+            )
+        }
+        audioAlert.startAlarmLoop(maxCycles = 4)
+    }
+
+    fun stopAlarm(sessionId: String? = null) {
+        if (sessionId == null) {
+            audioAlert.stopAlarm()
+            _state.update {
+                it.copy(
+                    ringingSessionIds = emptySet(),
+                    isTestAlarmPlaying = false,
+                    infoMessage = "Alarm stopped."
+                )
+            }
+        } else {
+            val remaining = _state.value.ringingSessionIds - sessionId
+            _state.update { it.copy(ringingSessionIds = remaining) }
+            if (remaining.isEmpty() && !_state.value.isTestAlarmPlaying) {
+                audioAlert.stopAlarm()
+            }
+        }
+    }
+
     // ---- TOYS ----
 
     fun saveToy(toy: Toy, isNew: Boolean, onDone: () -> Unit = {}) =
@@ -461,6 +592,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun pauseSession(sessionId: String) = runAction(successMessage = "Session paused.") {
+        stopAlarm(sessionId)
         repo.pauseSession(sessionId)
         loadSessionEvents(sessionId)
     }
@@ -471,12 +603,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun extendSession(sessionId: String, extraMinutes: Int) = runAction(successMessage = "Extended by $extraMinutes min.") {
+        stopAlarm(sessionId)
         repo.extendSession(sessionId, extraMinutes)
         loadSessionEvents(sessionId)
     }
 
     fun stopSession(sessionId: String, discount: Double, adjustment: Double, reason: String) =
         runAction(successMessage = "Session closed!") {
+            stopAlarm(sessionId)
             repo.stopSession(sessionId, discount, adjustment, reason)
             loadSessionEvents(sessionId)
         }
@@ -489,6 +623,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         adjustment: Double,
         reason: String
     ) = runAction(successMessage = if (amount > 0.0) "Payment recorded & session closed!" else "Session closed!") {
+        stopAlarm(sessionId)
         if (amount > 0.0) {
             repo.recordPayment(sessionId, amount, method, "Final settlement payment")
         }

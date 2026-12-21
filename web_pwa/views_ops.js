@@ -55,6 +55,12 @@ export function renderDashboard(ctx) {
         class: 'icon-btn', title: state.apkFrame ? 'Switch to Wide View' : 'Switch to Phone APK View',
         onClick: actions.toggleApkFrame
       }, [iconSvg('phone', 20)]) : null,
+      el('button', {
+        class: 'icon-btn qr-tint',
+        'aria-label': 'Show Payment QR',
+        title: 'Show Payment QR',
+        onClick: () => openPaymentQrModal(ctx, { title: 'Scan & Pay (UPI QR)' })
+      }, [iconSvg('qr', 20)]),
       el('button', { class: 'icon-btn', 'aria-label': 'Refresh', onClick: actions.syncNow }, [iconSvg('refresh', 21)])
     ])
   ]));
@@ -84,10 +90,12 @@ export function renderDashboard(ctx) {
       el('div', { class: 'hero-mini' }, [el('div', { class: 'k', text: 'Expenses' }), el('div', { class: 'v', text: fmtInr(dash.todayExpenses) })]),
       el('div', { class: 'hero-mini' }, [el('div', { class: 'k', text: 'Pending' }), el('div', { class: 'v', text: fmtInr(dash.pendingPayments) })])
     ]),
-    caps.canOperateSessions ? el('button', {
-      class: 'btn hero-btn block', text: '▶  Start Rental Session',
-      onClick: () => actions.openStartSession(null)
-    }) : null
+    caps.canOperateSessions ? el('div', { class: 'hero-action-row' }, [
+      el('button', {
+        class: 'btn hero-btn block', text: '▶  Start Session',
+        onClick: () => actions.openStartSession(null)
+      })
+    ]) : null
   ]));
 
   // Central Live Timer Board
@@ -257,7 +265,9 @@ export function renderSessions(ctx) {
         el('h2', { text: 'Sessions' }),
         el('div', { class: 'sub', text: 'Server-synced timers & billing' })
       ]),
-      caps.canOperateSessions ? el('button', { class: 'btn sm', text: '+ Start', onClick: () => actions.openStartSession(null) }) : null
+      el('div', { style: 'display:flex;align-items:center;gap:6px' }, [
+        caps.canOperateSessions ? el('button', { class: 'btn sm', text: '+ Start', onClick: () => actions.openStartSession(null) }) : null
+      ])
     ]),
     el('div', { class: 'chip-row mb-8' }, [
       el('button', { class: `chip ${tab === 'LIVE' ? 'selected' : ''}`, text: `Live (${liveCount})`, onClick: () => actions.setSessionsFilter('LIVE') }),
@@ -375,8 +385,12 @@ export function renderSessions(ctx) {
           ? el('button', { class: 'btn outline sm', text: 'Pause', onClick: (e) => { e.stopPropagation(); actions.pauseSession(s.id); } })
           : el('button', { class: 'btn sm', text: 'Resume', onClick: (e) => { e.stopPropagation(); actions.resumeSession(s.id); } }),
         el('button', { class: 'btn sm', text: 'Manage / Stop', onClick: (e) => { e.stopPropagation(); actions.openSession(s.id); } })
-      ]) : (!live && due > 0.009 && caps.canOperateSessions ? el('div', { class: 'btn-row mt-12' }, [
+      ]) : (!live && due > 0.009 && caps.canOperateSessions ? el('div', { class: 'btn-row mt-12', style: 'align-items:center' }, [
         el('button', { class: 'btn outline sm', text: 'Complete (₹0)', onClick: (e) => { e.stopPropagation(); openWaiveBalanceModal(ctx, s); } }),
+        el('button', {
+          class: 'icon-btn qr-tint', 'aria-label': 'Show Payment QR',
+          onClick: (e) => { e.stopPropagation(); openPaymentQrModal(ctx, { amountDue: due, title: 'Pay Remaining via UPI' }); }
+        }, [iconSvg('qr', 21)]),
         el('button', { class: 'btn sm', text: 'Collect', onClick: (e) => { e.stopPropagation(); actions.openSession(s.id); } })
       ]) : null)
     ]));
@@ -462,6 +476,26 @@ export function renderStartSession(ctx) {
           class: `chip ${f.advMethod === pm.id ? 'selected' : ''}`, text: pm.label,
           onClick: () => { f.advMethod = pm.id; ctx.rerender(); }
         }))
+      ]) : null,
+      f.advChoice !== 1 && f.advMethod === 'UPI' ? el('div', { class: 'mt-8' }, [
+        el('button', {
+          class: 'btn block',
+          onClick: () => {
+            const adv = f.advChoice === 0 ? est : Math.max(0, Number(f.customAdv || 0));
+            openPaymentQrModal(ctx, { amountDue: adv > 0.009 ? adv : null, title: 'Scan & Pay Advance (UPI)' });
+          }
+        }, [
+          iconSvg('qr', 18),
+          (() => {
+            const adv = f.advChoice === 0 ? est : Math.max(0, Number(f.customAdv || 0));
+            return adv > 0.009 ? ` Show Full-Screen QR (${fmtInr(adv)})` : ' Show Full-Screen QR';
+          })()
+        ]),
+        !state.settings?.payment_qr_url ? el('div', {
+          class: 'muted',
+          style: 'font-size:11px;margin-top:5px',
+          text: 'No UPI QR uploaded yet. Admin/Owner can upload it in Settings → Payment QR & Alarm.'
+        }) : null
       ]) : null
     ]));
 
@@ -523,9 +557,26 @@ export function renderSessionDetail(ctx) {
   )];
 
   if (isTimeUp) {
+    const isRinging = state.ringingSessionIds?.has(s.id);
     out.push(el('div', { class: 'card danger-border' }, [
       el('div', { style: 'font-weight:800;font-size:16px', text: `⏰ Time's Up (${planned} min completed)!` }),
-      el('p', { style: 'margin:6px 0 10px;font-size:13px', text: 'Customer wants to play more? Tap to add time, or tap Close & Settle to finish:' }),
+      el('p', { style: 'margin:6px 0 10px;font-size:13px', text: 'Silence the alarm, pause, close & settle, or add more play time:' }),
+      el('div', { class: 'btn-row mb-8', style: 'flex-wrap:wrap' }, [
+        isRinging ? el('button', {
+          class: 'btn outline sm',
+          onClick: () => actions.stopAlarm(s.id)
+        }, [iconSvg('bellOff', 15), ' Stop Alarm']) : null,
+        caps.canOperateSessions ? el('button', {
+          class: 'btn outline sm',
+          text: 'Pause',
+          onClick: () => actions.pauseSession(s.id)
+        }) : null,
+        caps.canOperateSessions ? el('button', {
+          class: 'btn danger sm',
+          text: 'Stop & Settle',
+          onClick: () => { actions.stopAlarm(s.id); openStopSettleModal(ctx, s); }
+        }) : null
+      ]),
       el('div', { class: 'chip-row wrap' }, [5, 10, 15, 30].map((m) =>
         el('button', { class: 'btn danger sm', text: `+${m} min`, onClick: () => actions.extendSession(s.id, m) })
       ))
@@ -595,6 +646,13 @@ export function renderSessionDetail(ctx) {
     caps.canIssueRefunds && Number(s.paid_amount || 0) > Number(s.refunded_amount || 0)
       ? el('button', { class: 'btn outline', text: 'Refund', onClick: () => openRefundModal(ctx, s) }) : null
   ]));
+
+  if (bal > 0.009) {
+    out.push(el('button', {
+      class: 'btn outline block mb-8',
+      onClick: () => openPaymentQrModal(ctx, { amountDue: bal, title: 'Pay Remaining via UPI' })
+    }, [iconSvg('qr', 18), ` Pay Remaining via UPI QR (${fmtInr(bal)})`]));
+  }
 
   if (!live && bal > 0.009 && caps.canOperateSessions) {
     out.push(el('button', {
@@ -869,7 +927,6 @@ export function openStopSettleModal(ctx, session) {
             ? `Partial payment accepted. ${fmtInr(remAfter)} stays in Pending Pay.`
             : `Enter amount received, or close now to keep ${fmtInr(balanceDue)} pending.`));
       remBox.appendChild(el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px', text: hint }));
-      methodWrap.classList.toggle('hidden', !(amt > 0));
     }
 
     const amtIn = el('input', {
@@ -925,6 +982,21 @@ export function openStopSettleModal(ctx, session) {
             el('label', { text: 'Amount Received Now (₹)' }), amtIn,
             remBox,
             methodWrap,
+            payMethod === 'UPI' ? el('div', { class: 'mt-8' }, [
+              el('button', {
+                class: 'btn block',
+                onClick: () => {
+                  const a = Math.max(0, Number(collectVal || 0));
+                  const amt = a > 0 ? a : balanceDue;
+                  openPaymentQrModal(ctx, { amountDue: amt, title: 'Scan & Pay via UPI' });
+                }
+              }, [iconSvg('qr', 18), ` Show Full-Screen QR (${fmtInr(Math.max(0, Number(collectVal || 0)) > 0 ? Number(collectVal) : balanceDue)})`]),
+              !ctx.state.settings?.payment_qr_url ? el('div', {
+                class: 'muted',
+                style: 'font-size:11px;margin-top:5px',
+                text: 'No UPI QR uploaded yet. Admin/Owner can upload it in Settings → Payment QR & Alarm.'
+              }) : null
+            ]) : null,
             el('button', {
               class: 'btn outline block mt-8',
               text: `Close Session Now (Keep ${fmtInr(balanceDue)} Pending)`,
@@ -1044,6 +1116,21 @@ export function openPaymentModal(ctx, session) {
           class: `chip ${method === pm.id ? 'selected' : ''}`, text: pm.label,
           onClick: () => { method = pm.id; draw(); }
         }))),
+        method === 'UPI' ? el('div', { class: 'mt-8' }, [
+          el('button', {
+            class: 'btn block',
+            onClick: () => {
+              const a = Math.max(0, Number(amountVal || 0));
+              const qrAmt = a > 0 ? a : dueNow;
+              openPaymentQrModal(ctx, { amountDue: qrAmt > 0.009 ? qrAmt : null, title: 'Scan & Pay via UPI' });
+            }
+          }, [iconSvg('qr', 18), dueNow > 0.009 ? ` Show Full-Screen QR (${fmtInr(dueNow)})` : ' Show Full-Screen QR']),
+          !state.settings?.payment_qr_url ? el('div', {
+            class: 'muted',
+            style: 'font-size:11px;margin-top:5px',
+            text: 'No UPI QR uploaded yet. Admin/Owner can upload it in Settings → Payment QR & Alarm.'
+          }) : null
+        ]) : null,
         el('label', { text: 'Reference / Note (optional)' }),
         el('input', { value: note, placeholder: 'UPI ref / note', onInput: (e) => { note = e.target.value; } }),
         closeBtn,
@@ -1060,6 +1147,79 @@ export function openPaymentModal(ctx, session) {
     ]));
   }
   draw();
+}
+
+export function openPaymentQrModal(ctx, opts = {}) {
+  const { state, actions } = ctx;
+  const caps = roleCaps(state.activeGroup?.role);
+  const root = document.getElementById('modal-root');
+  const src = opts.overrideSettings || state.settings || {};
+  const amountDue = opts.amountDue != null && Number(opts.amountDue) > 0.009 ? Number(opts.amountDue) : null;
+  const title = opts.title || 'Scan & Pay (UPI QR)';
+  const qrUrl = src.payment_qr_url || '';
+  const upiId = String(src.payment_upi_id || '').trim();
+  const label = String(src.payment_qr_label || state.settings?.business_name || state.activeGroup?.name || 'Mini Construction Zone').trim();
+
+  const onKeyDown = (e) => { if (e.key === 'Escape') closeOverlay(); };
+  const closeOverlay = () => {
+    window.removeEventListener('keydown', onKeyDown);
+    overlay.remove();
+  };
+
+  // Full-screen dark high-contrast viewer stacked above any payment/settle modal so form state is preserved
+  const overlay = el('div', {
+    class: 'qr-fullscreen-backdrop',
+    role: 'dialog',
+    'aria-modal': 'true',
+    'aria-label': title
+  }, [
+    el('div', { class: 'qr-fullscreen-topbar' }, [
+      el('div', { class: 'qr-fullscreen-title' }, [
+        iconSvg('qr', 22),
+        el('span', { text: title })
+      ]),
+      el('button', {
+        class: 'qr-fullscreen-close-icon',
+        'aria-label': 'Close QR',
+        onClick: closeOverlay
+      }, [iconSvg('close', 20)])
+    ]),
+    el('div', { class: 'qr-fullscreen-body' }, [
+      amountDue ? el('div', { class: 'qr-fullscreen-amount' }, [
+        el('div', { class: 'k', text: 'AMOUNT TO PAY' }),
+        el('div', { class: 'v mono', text: fmtInr(amountDue) })
+      ]) : null,
+      el('div', { class: 'qr-fullscreen-box' }, [
+        qrUrl
+          ? el('img', { src: qrUrl, alt: 'Payment QR Code' })
+          : el('div', { class: 'qr-empty' }, [
+            iconSvg('qr', 64),
+            el('div', { style: 'font-weight:700;color:#1e293b', text: 'No Payment QR uploaded yet' }),
+            el('div', { text: 'Ask your Admin or Owner to upload the UPI QR in Settings → Payment QR & Alarm.' })
+          ])
+      ]),
+      el('div', { style: 'font-weight:800;font-size:calc(18px * var(--font-scale));margin-top:16px;color:#fff', text: label }),
+      upiId ? el('button', {
+        class: 'qr-fullscreen-upi-btn',
+        onClick: () => actions.copyText(upiId, 'Copied UPI ID')
+      }, [iconSvg('copy', 15), ` ${upiId}`]) : null,
+      el('div', { class: 'qr-fullscreen-hint', text: 'Tip: Hold steady or raise screen brightness for quick scanning.' }),
+      !opts.overrideSettings && caps.canManageTeam ? el('button', {
+        class: 'btn text-btn mt-8',
+        style: 'color:#93c5fd',
+        text: qrUrl ? 'Change QR in Settings' : 'Upload Payment QR in Settings',
+        onClick: () => { closeOverlay(); root.innerHTML = ''; actions.openSub('payment_qr'); }
+      }) : null
+    ]),
+    el('div', { class: 'qr-fullscreen-footer' }, [
+      el('button', {
+        class: 'qr-fullscreen-close-btn',
+        onClick: closeOverlay
+      }, [iconSvg('close', 18), ' Close'])
+    ])
+  ]);
+  window.addEventListener('keydown', onKeyDown);
+  root.appendChild(overlay);
 }
 
 export function openWaiveBalanceModal(ctx, session) {

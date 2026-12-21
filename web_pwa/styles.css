@@ -1072,3 +1072,450 @@ input:not([type="range"]):focus, select:focus, textarea:focus { outline: 2px sol
 @media (min-width: 768px) {
   .offline-banner { bottom: 16px; left: 96px; }
 }
+
+/* Payment QR display (always crisp white background for camera scanners) */
+.qr-white-box {
+  background: #ffffff;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 18px;
+  padding: 14px;
+  width: min(100%, 268px);
+  aspect-ratio: 1 / 1;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+}
+.qr-white-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 10px;
+}
+.qr-empty {
+  text-align: center;
+  color: #64748b;
+  font-size: calc(12px * var(--font-scale));
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.qr-amount-box {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  border-radius: 12px;
+  padding: 10px 14px;
+  text-align: center;
+  margin-bottom: 12px;
+}
+.qr-amount-box .k {
+  font-size: calc(10px * var(--font-scale));
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  opacity: 0.8;
+}
+.qr-amount-box .v {
+  font-size: calc(26px * var(--font-scale));
+  font-weight: 800;
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+}
+.hero-action-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.hero-action-row .hero-btn { flex: 1; }
+.hero-qr-btn {
+  background: rgba(255, 255, 255, 0.22) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.32) !important;
+  box-shadow: none !important;
+  white-space: nowrap;
+  padding: 0 14px !important;
+  min-height: 46px;
+}
+.icon-btn.qr-tint { color: var(--primary); }
+.file-pick-hidden { display: none; }
+
+/* Full-screen Payment QR Viewer with Bold Red Close Button */
+.qr-fullscreen-backdrop {
+  position: fixed;
+  inset: 0;
+  background: #0b1120;
+  color: #ffffff;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: calc(14px + env(safe-area-inset-top, 0px)) 20px calc(16px + env(safe-area-inset-bottom, 0px));
+}
+.qr-fullscreen-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 460px;
+  width: 100%;
+  margin: 0 auto;
+}
+.qr-fullscreen-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: calc(19px * var(--font-scale));
+  font-weight: 800;
+  color: #ffffff;
+}
+.qr-fullscreen-title .icon-svg { color: #93c5fd; }
+.qr-fullscreen-close-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: none;
+  background: #d93025;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(217, 48, 37, 0.45);
+}
+.qr-fullscreen-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow-y: auto;
+  padding: 16px 0;
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto;
+  text-align: center;
+}
+.qr-fullscreen-amount {
+  width: 100%;
+  background: #1e3a8a;
+  border: 1px solid rgba(96, 165, 250, 0.55);
+  border-radius: 16px;
+  padding: 12px 18px;
+  margin-bottom: 18px;
+}
+.qr-fullscreen-amount .k {
+  font-size: calc(11px * var(--font-scale));
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #bfdbfe;
+}
+.qr-fullscreen-amount .v {
+  font-size: calc(34px * var(--font-scale));
+  font-weight: 800;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+.qr-fullscreen-box {
+  width: min(92vw, 390px);
+  max-width: 100%;
+  background: #ffffff;
+  border: 2px solid #e2e8f0;
+  border-radius: 22px;
+  padding: 16px;
+  aspect-ratio: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
+}
+.qr-fullscreen-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 12px;
+}
+.qr-fullscreen-upi-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 16px;
+  min-height: 44px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: transparent;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: calc(14px * var(--font-scale));
+  font-family: inherit;
+  cursor: pointer;
+}
+.qr-fullscreen-hint {
+  margin-top: 12px;
+  font-size: calc(12px * var(--font-scale));
+  color: #94a3b8;
+}
+.qr-fullscreen-footer {
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto;
+}
+.qr-fullscreen-close-btn {
+  width: 100%;
+  min-height: 54px;
+  border-radius: 16px;
+  border: none;
+  background: #d93025;
+  color: #ffffff;
+  font-size: calc(16px * var(--font-scale));
+  font-weight: 800;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(217, 48, 37, 0.4);
+}
+.qr-fullscreen-close-btn:active { background: #b9271e; }
+
+/* Persistent Top Time-Up Alarm Banner */
+.alarm-banner {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(96vw, 560px);
+  z-index: 150;
+}
+.alarm-banner-card {
+  background: #3f1111;
+  color: #ffffff;
+  border: 1.5px solid #f28b82;
+  border-radius: 18px;
+  padding: 13px 14px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+.alarm-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.alarm-banner-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+.alarm-banner-kicker {
+  font-size: calc(11px * var(--font-scale));
+  font-weight: 800;
+  color: #fad2cf;
+  letter-spacing: 0.04em;
+}
+.alarm-banner-name {
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 800;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.alarm-banner-overtime {
+  background: #b3261e;
+  color: #ffffff;
+  border-radius: 10px;
+  padding: 4px 9px;
+  font-size: calc(13px * var(--font-scale));
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.alarm-banner-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.alarm-banner-actions .btn {
+  flex: 1;
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: calc(13px * var(--font-scale));
+}
+.alarm-stop-btn {
+  background: #ffffff !important;
+  color: #b3261e !important;
+  box-shadow: none !important;
+}
+.alarm-pause-btn {
+  background: transparent !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.55) !important;
+  box-shadow: none !important;
+}
+.alarm-end-btn {
+  background: #b3261e !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
+}
+.alarm-extend-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 9px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.alarm-extend-row::-webkit-scrollbar { display: none; }
+.alarm-extend-row .lbl {
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 700;
+  color: #fad2cf;
+  white-space: nowrap;
+}
+.alarm-ext-chip {
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(250, 210, 207, 0.7);
+  background: transparent;
+  color: #ffffff;
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 800;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* Pulsing Red Alert animation for Time-Up banner & tiles */
+@keyframes redAlertPulse {
+  0%, 100% {
+    background: #4a0e0e;
+    border-color: #f28b82;
+    box-shadow: 0 12px 32px rgba(179, 38, 30, 0.45);
+  }
+  50% {
+    background: #c5221f;
+    border-color: #ffe5e3;
+    box-shadow: 0 14px 38px rgba(217, 48, 37, 0.8);
+  }
+}
+@keyframes bellBounce {
+  0%, 100% { transform: scale(1) rotate(0deg); }
+  25% { transform: scale(1.16) rotate(-10deg); }
+  75% { transform: scale(1.16) rotate(10deg); }
+}
+@keyframes tileTimeupPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(217, 48, 37, 0.45); }
+  50% { box-shadow: 0 0 0 4px rgba(217, 48, 37, 0.25); }
+}
+.alarm-banner-card.red-alert-flash {
+  animation: redAlertPulse 1.04s ease-in-out infinite;
+  border-width: 2px;
+}
+.alarm-banner-card.red-alert-flash .alarm-bell-wrap {
+  display: inline-flex;
+  color: #fff;
+  animation: bellBounce 0.72s ease-in-out infinite;
+}
+.alarm-bell-wrap { display: inline-flex; color: #ffe5e3; }
+.alarm-badge-pill {
+  display: inline-block;
+  background: #ffffff;
+  color: #b3261e;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: calc(10px * var(--font-scale));
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+.timer-tile.timeup {
+  border-width: 2px;
+  animation: tileTimeupPulse 1.1s ease-in-out infinite;
+}
+
+/* Sound & Tone Customization Controls */
+.alarm-tone-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.alarm-tone-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-variant);
+  color: var(--text);
+  cursor: pointer;
+  font-family: inherit;
+}
+.alarm-tone-card.selected {
+  background: rgba(217, 48, 37, 0.12);
+  border: 1.5px solid #d93025;
+}
+.alarm-tone-card .t-name {
+  font-size: calc(13.5px * var(--font-scale));
+  font-weight: 700;
+}
+.alarm-tone-card.selected .t-name {
+  color: #b3261e;
+  font-weight: 800;
+}
+.alarm-tone-card .t-sub {
+  font-size: calc(11px * var(--font-scale));
+  color: var(--text-muted);
+  margin-top: 1px;
+}
+.alarm-tone-card .t-play {
+  display: inline-flex;
+  color: var(--text-muted);
+}
+.alarm-tone-card.selected .t-play { color: #d93025; }
+.alarm-active-chip {
+  background: #d93025;
+  color: #fff;
+  font-size: calc(9.5px * var(--font-scale));
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+.alarm-vol-pill {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-size: calc(11.5px * var(--font-scale));
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+.alarm-vol-pill.max {
+  background: #d93025;
+  color: #ffffff;
+}
+.alarm-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  margin: 0;
+  cursor: pointer;
+}
+.alarm-switch {
+  width: 22px;
+  height: 22px;
+  accent-color: #d93025;
+  flex-shrink: 0;
+  cursor: pointer;
+}

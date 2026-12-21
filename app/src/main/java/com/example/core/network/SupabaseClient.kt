@@ -302,7 +302,10 @@ class SupabaseClient(
             defaultIncrementMinutes = o.optInt("default_increment_minutes", 10),
             defaultGraceMinutes = o.optInt("default_grace_minutes", 0),
             defaultMinimumCharge = o.optDouble("default_minimum_charge", 0.0),
-            autoBackupSchedule = BackupSchedule.from(o.optString("auto_backup_schedule"))
+            autoBackupSchedule = BackupSchedule.from(o.optString("auto_backup_schedule")),
+            paymentQrUrl = o.optString("payment_qr_url").takeIf { it.isNotBlank() && it != "null" },
+            paymentUpiId = o.optString("payment_upi_id").takeIf { it != "null" }.orEmpty(),
+            paymentQrLabel = o.optString("payment_qr_label").takeIf { it != "null" }.orEmpty()
         )
     }
 
@@ -317,6 +320,21 @@ class SupabaseClient(
             .put("default_minimum_charge", settings.defaultMinimumCharge)
             .put("auto_backup_schedule", settings.autoBackupSchedule.name)
         execute("PATCH", "/rest/v1/business_settings?group_id=eq.${enc(settings.groupId)}", token = token, body = payload.toString())
+    }
+
+    suspend fun updateGroupPaymentQr(
+        token: String,
+        groupId: String,
+        qrUrl: String?,
+        upiId: String,
+        label: String
+    ) {
+        val payload = JSONObject()
+            .put("p_group_id", groupId)
+            .put("p_qr_url", qrUrl?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+            .put("p_upi_id", upiId.trim())
+            .put("p_qr_label", label.trim())
+        execute("POST", "/rest/v1/rpc/update_group_payment_qr", token = token, body = payload.toString())
     }
 
     // ---- TOYS ----

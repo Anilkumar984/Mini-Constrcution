@@ -166,7 +166,10 @@ data class BusinessSettings(
     val defaultIncrementMinutes: Int = 10,
     val defaultGraceMinutes: Int = 0,
     val defaultMinimumCharge: Double = 0.0,
-    val autoBackupSchedule: BackupSchedule = BackupSchedule.DAILY
+    val autoBackupSchedule: BackupSchedule = BackupSchedule.DAILY,
+    val paymentQrUrl: String? = null,
+    val paymentUpiId: String = "",
+    val paymentQrLabel: String = ""
 )
 
 data class Toy(

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Tune
@@ -101,6 +102,7 @@ fun SettingsScreen(
     onOpenBusinessSettings: () -> Unit,
     onOpenAuditLogs: () -> Unit,
     onOpenAppearance: () -> Unit,
+    onOpenPaymentQr: () -> Unit = {},
     onSelectGroup: (BusinessGroup) -> Unit,
     onSetPwaUrl: (String) -> Unit = {},
     onSignOut: () -> Unit
@@ -158,6 +160,15 @@ fun SettingsScreen(
         }
         item {
             SettingsTile("Audit History", "Immutable financial & operational trail", Icons.Outlined.History, onOpenAuditLogs)
+        }
+        item {
+            SettingsTile(
+                "Payment QR & Time-Up Alarm",
+                if (!state.settings?.paymentQrUrl.isNullOrBlank()) "QR active • ${state.settings?.paymentUpiId?.ifBlank { "Tap to view or change" } ?: "Tap to view"}"
+                else "Upload UPI QR code & test 2.8s alarm",
+                Icons.Outlined.QrCode2,
+                onOpenPaymentQr
+            )
         }
         item {
             SettingsTile(

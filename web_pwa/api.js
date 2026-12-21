@@ -235,5 +235,13 @@ export const patchBusinessSettings = (cfg, token, groupId, fields) =>
     method: 'PATCH', token, body: fields
   });
 
+export const updateGroupPaymentQr = (cfg, token, groupId, qrUrl, upiId, label) =>
+  callRpc(cfg, token, 'update_group_payment_qr', {
+    p_group_id: groupId,
+    p_qr_url: qrUrl && qrUrl.trim() ? qrUrl.trim() : null,
+    p_upi_id: (upiId || '').trim(),
+    p_qr_label: (label || '').trim()
+  });
+
 export const insertBackupLog = (cfg, token, entry) =>
   apiRequest(cfg, '/rest/v1/backup_logs', { method: 'POST', token, body: entry });

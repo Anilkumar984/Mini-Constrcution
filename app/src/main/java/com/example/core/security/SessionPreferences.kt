@@ -159,6 +159,25 @@ class SessionPreferences(private val context: Context) {
         }
     }
 
+    suspend fun saveCachedPaymentQr(groupId: String, qrUrl: String?, upiId: String, label: String) {
+        context.zoneDataStore.edit { prefs ->
+            val urlKey = stringPreferencesKey("qr_url_$groupId")
+            val upiKey = stringPreferencesKey("qr_upi_$groupId")
+            val lblKey = stringPreferencesKey("qr_lbl_$groupId")
+            if (qrUrl.isNullOrBlank()) prefs.remove(urlKey) else prefs[urlKey] = qrUrl
+            prefs[upiKey] = upiId.trim()
+            prefs[lblKey] = label.trim()
+        }
+    }
+
+    suspend fun getCachedPaymentQr(groupId: String): Triple<String?, String, String> {
+        val prefs = context.zoneDataStore.data.first()
+        val url = prefs[stringPreferencesKey("qr_url_$groupId")]?.takeIf { it.isNotBlank() }
+        val upi = prefs[stringPreferencesKey("qr_upi_$groupId")].orEmpty()
+        val lbl = prefs[stringPreferencesKey("qr_lbl_$groupId")].orEmpty()
+        return Triple(url, upi, lbl)
+    }
+
     suspend fun clearAuth() {
         context.zoneDataStore.edit { prefs ->
             prefs.remove(Keys.ACCESS_TOKEN)

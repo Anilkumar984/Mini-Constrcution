@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -379,7 +380,8 @@ internal fun SettleAndStopSessionDialog(
     billing: BillingResult,
     onDismiss: () -> Unit,
     onCompleteWithZero: (Double, Double, String) -> Unit,
-    onCollectAndComplete: (Double, PaymentMethod, Double, Double, String) -> Unit
+    onCollectAndComplete: (Double, PaymentMethod, Double, Double, String) -> Unit,
+    onShowQr: ((Double) -> Unit)? = null
 ) {
     var showAdjustments by remember { mutableStateOf(false) }
     var discount by remember { mutableStateOf("0") }
@@ -559,19 +561,30 @@ internal fun SettleAndStopSessionDialog(
                         }
                     }
 
-                    if (enteredAmount > 0.0) {
-                        Text("Received Via:", style = MaterialTheme.typography.labelSmall)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Text("Payment Mode:", style = MaterialTheme.typography.labelSmall)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PaymentMethod.entries.forEach { pm ->
+                            FilterChip(
+                                selected = paymentMethod == pm,
+                                onClick = { paymentMethod = pm },
+                                label = { Text(pm.label) },
+                                modifier = Modifier.testTag("settle_mode_${pm.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    if (paymentMethod == PaymentMethod.UPI && onShowQr != null) {
+                        val qrAmt = if (enteredAmount > 0.0) enteredAmount else balanceDue
+                        Button(
+                            onClick = { onShowQr(qrAmt) },
+                            modifier = Modifier.fillMaxWidth().testTag("settle_show_qr_button")
                         ) {
-                            PaymentMethod.entries.forEach { pm ->
-                                FilterChip(
-                                    selected = paymentMethod == pm,
-                                    onClick = { paymentMethod = pm },
-                                    label = { Text(pm.label) }
-                                )
-                            }
+                            Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Show Full-Screen QR (${MoneyUtils.formatInr(qrAmt)})")
                         }
                     }
 
@@ -667,6 +680,7 @@ internal fun PaymentDialog(
     onRecordAndClose: ((Double, PaymentMethod, String) -> Unit)? = null,
     waiveLabel: String? = null,
     onWaiveRemaining: (() -> Unit)? = null,
+    onShowQr: ((Double) -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: (Double, PaymentMethod, String) -> Unit
 ) {
@@ -762,6 +776,17 @@ internal fun PaymentDialog(
                             onClick = { method = pm },
                             label = { Text(pm.label) }
                         )
+                    }
+                }
+                if (method == PaymentMethod.UPI && onShowQr != null) {
+                    val qrAmt = if (parsedAmount > 0.0) parsedAmount else suggestedAmount
+                    Button(
+                        onClick = { onShowQr(qrAmt) },
+                        modifier = Modifier.fillMaxWidth().testTag("payment_dialog_show_qr_button")
+                    ) {
+                        Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (qrAmt > 0.0) "Show Full-Screen QR (${MoneyUtils.formatInr(qrAmt)})" else "Show Full-Screen QR")
                     }
                 }
                 OutlinedTextField(

@@ -38,6 +38,36 @@ export const FONT_FAMILIES = [
   { id: 'SYSTEM', label: 'System Default', css: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' }
 ];
 
+export const ALARM_TONES = [
+  { id: 'ESCALATING', label: 'Escalating Beeps', subtitle: '5 rising beeps, soft to loud', cycleMs: 2800 },
+  { id: 'CONSTRUCTION', label: 'Worksite Horn', subtitle: 'Bold RC construction backup horn', cycleMs: 2600 },
+  { id: 'SIREN', label: 'Red Alert Siren', subtitle: 'Urgent sweeping high-low alert', cycleMs: 2700 },
+  { id: 'CHIME', label: 'Bright Chime', subtitle: 'Clear ascending bell melody', cycleMs: 2500 },
+  { id: 'RAPID', label: 'Urgent Pulse', subtitle: 'Fast sharp beeps for busy zones', cycleMs: 2400 },
+  { id: 'BUZZER', label: 'Stadium Buzzer', subtitle: 'Deep dual-pulse arcade buzzer', cycleMs: 2200 }
+];
+
+export const ALARM_REPEATS = [
+  { cycles: 1, label: 'Once' },
+  { cycles: 5, label: '5×' },
+  { cycles: 12, label: '12×' },
+  { cycles: 999, label: 'Until Stopped' }
+];
+
+export const DEFAULT_ALARM_PREFS = {
+  tone: 'ESCALATING',
+  volumePercent: 100,
+  maxVolumeBoost: true,
+  escalatingVolume: true,
+  vibrate: true,
+  redAlertFlash: true,
+  repeatCycles: 12
+};
+
+export function getAlarmToneMeta(toneId) {
+  return ALARM_TONES.find((t) => t.id === toneId) || ALARM_TONES[0];
+}
+
 export const PRICING_METHODS = [
   { id: 'PER_10_MIN', label: 'Per 10 Min', short: '10 Minutes', inc: 10 },
   { id: 'PER_15_MIN', label: 'Per 15 Min', short: '15 Minutes', inc: 15 },
@@ -386,23 +416,278 @@ export function isLiveStatus(st) {
   return st === 'ACTIVE' || st === 'PAUSED';
 }
 
-export function playBeep() {
+let activeAlarmCtx = null;
+let activeAlarmTimer = null;
+let activeAlarmCycleTimer = null;
+let alarmLoopRunning = false;
+let alarmStateCb = null;
+
+export function isAlarmPlaying() {
+  return alarmLoopRunning;
+}
+
+export function stopAlarmLoop() {
+  alarmLoopRunning = false;
+  if (activeAlarmTimer) { clearTimeout(activeAlarmTimer); activeAlarmTimer = null; }
+  if (activeAlarmCycleTimer) { clearTimeout(activeAlarmCycleTimer); activeAlarmCycleTimer = null; }
+  if (activeAlarmCtx) {
+    try { activeAlarmCtx.close(); } catch { /* noop */ }
+    activeAlarmCtx = null;
+  }
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    [880, 1175].forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      const t0 = ctx.currentTime + i * 0.22;
-      gain.gain.setValueAtTime(0.25, t0);
-      gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.18);
-      osc.start(t0);
-      osc.stop(t0 + 0.2);
-    });
+    if (navigator.vibrate) navigator.vibrate(0);
+  } catch { /* ignore */ }
+  if (alarmStateCb) {
+    const cb = alarmStateCb;
+    alarmStateCb = null;
+    try { cb(false); } catch { /* noop */ }
+  }
+}
+
+export function previewAlarmTone(toneId, prefs = {}, onStateChange = null) {
+  stopAlarmLoop();
+  const cfg = { ...DEFAULT_ALARM_PREFS, ...prefs, tone: toneId || prefs.tone || 'ESCALATING' };
+  alarmLoopRunning = true;
+  alarmStateCb = onStateChange;
+  if (onStateChange) {
+    try { onStateChange(true); } catch { /* noop */ }
+  }
+  playBeep(true, cfg, () => {
+    alarmLoopRunning = false;
+    if (alarmStateCb) {
+      const cb = alarmStateCb;
+      alarmStateCb = null;
+      try { cb(false); } catch { /* noop */ }
+    }
+  });
+}
+
+export function startAlarmLoop(maxCycles = 12, onStateChange = null, getPrefsFn = null) {
+  if (alarmLoopRunning) return;
+  alarmLoopRunning = true;
+  alarmStateCb = onStateChange;
+  if (onStateChange) {
+    try { onStateChange(true); } catch { /* noop */ }
+  }
+  let cycle = 0;
+  const runCycle = () => {
+    const cfg = { ...DEFAULT_ALARM_PREFS, ...(typeof getPrefsFn === 'function' ? getPrefsFn() : {}) };
+    const limit = Math.max(1, Math.min(999, Number(maxCycles || cfg.repeatCycles || 12)));
+    if (!alarmLoopRunning || cycle >= limit) {
+      stopAlarmLoop();
+      return;
+    }
+    cycle += 1;
+    playBeep(false, cfg);
+    const meta = getAlarmToneMeta(cfg.tone);
+    const gap = cfg.tone === 'SIREN' ? 320 : 580;
+    activeAlarmCycleTimer = setTimeout(runCycle, meta.cycleMs + gap);
+  };
+  runCycle();
+}
+
+export function playBeep(autoClearFlag = true, prefs = null, onDone = null) {
+  const cfg = { ...DEFAULT_ALARM_PREFS, ...(prefs || {}) };
+  const toneId = getAlarmToneMeta(cfg.tone).id;
+  const cycleMs = getAlarmToneMeta(toneId).cycleMs;
+
+  if (cfg.vibrate) {
+    try {
+      if (navigator.vibrate) {
+        const patterns = {
+          CONSTRUCTION: [380, 180, 380, 180, 380, 180, 380],
+          SIREN: [450, 120, 450, 120, 450, 120, 550],
+          RAPID: [120, 60, 120, 60, 120, 260, 120, 60, 120, 60, 120, 260, 140, 60, 140, 60, 140],
+          CHIME: [160, 240, 160, 240, 180, 240, 360],
+          BUZZER: [700, 260, 900],
+          ESCALATING: [220, 260, 240, 260, 280, 260, 340, 260, 520]
+        };
+        navigator.vibrate(patterns[toneId] || patterns.ESCALATING);
+      }
+    } catch { /* ignore */ }
+  }
+
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) {
+      if (onDone) setTimeout(onDone, cycleMs);
+      return;
+    }
+    if (activeAlarmCtx) {
+      try { activeAlarmCtx.close(); } catch { /* noop */ }
+      activeAlarmCtx = null;
+    }
+    const ctx = new AudioCtx();
+    activeAlarmCtx = ctx;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+
+    // Limiter / compressor keeps audio super punchy & distortion-free at 100% MAX
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.setValueAtTime(-10, ctx.currentTime);
+    comp.knee.setValueAtTime(12, ctx.currentTime);
+    comp.ratio.setValueAtTime(8, ctx.currentTime);
+    comp.attack.setValueAtTime(0.004, ctx.currentTime);
+    comp.release.setValueAtTime(0.14, ctx.currentTime);
+
+    const outGain = ctx.createGain();
+    const volScale = Math.min(1, Math.max(0.1, Number(cfg.volumePercent || 100) / 100));
+    const boost = cfg.maxVolumeBoost ? 1.65 : 1.0;
+    outGain.gain.setValueAtTime(volScale * boost, ctx.currentTime);
+    comp.connect(outGain);
+    outGain.connect(ctx.destination);
+
+    const scheduleBurst = (startS, durS, freq, relVol, type1 = 'sine', type2 = 'triangle', mult2 = 2.0, mix2 = 0.25) => {
+      const t0 = ctx.currentTime + startS;
+      const tEnd = t0 + durS;
+      const o1 = ctx.createOscillator();
+      const o2 = ctx.createOscillator();
+      const g1 = ctx.createGain();
+      const g2 = ctx.createGain();
+      const m = ctx.createGain();
+      o1.type = type1;
+      o2.type = type2;
+      o1.frequency.setValueAtTime(freq, t0);
+      o2.frequency.setValueAtTime(freq * mult2, t0);
+      g1.gain.setValueAtTime(1 - mix2, t0);
+      g2.gain.setValueAtTime(mix2, t0);
+      o1.connect(g1); o2.connect(g2);
+      g1.connect(m); g2.connect(m);
+      m.connect(comp);
+      const peak = Math.min(0.95, Math.max(0.08, relVol));
+      m.gain.setValueAtTime(0.001, t0);
+      m.gain.linearRampToValueAtTime(peak, t0 + 0.018);
+      m.gain.setValueAtTime(peak, Math.max(t0 + 0.025, tEnd - 0.025));
+      m.gain.exponentialRampToValueAtTime(0.001, tEnd);
+      o1.start(t0); o2.start(t0);
+      o1.stop(tEnd + 0.02); o2.stop(tEnd + 0.02);
+    };
+
+    const rampOrFull = (rampVal) => (cfg.escalatingVolume ? rampVal : 0.92);
+
+    if (toneId === 'CONSTRUCTION') {
+      [0, 0.56, 1.12, 1.68].forEach((s, i) => {
+        scheduleBurst(s, 0.38, 1080, rampOrFull(Math.min(1, 0.48 + i * 0.16)), 'square', 'sawtooth', 1.25, 0.28);
+      });
+    } else if (toneId === 'SIREN') {
+      const t0 = ctx.currentTime;
+      const dur = cycleMs / 1000;
+      const o1 = ctx.createOscillator();
+      const o2 = ctx.createOscillator();
+      const m = ctx.createGain();
+      const g2 = ctx.createGain();
+      o1.type = 'sawtooth';
+      o2.type = 'triangle';
+      g2.gain.setValueAtTime(0.32, t0);
+      // 3 crisp high-low sweeps
+      o1.frequency.setValueAtTime(680, t0);
+      o2.frequency.setValueAtTime(1360, t0);
+      for (let i = 0; i < 3; i++) {
+        const b = t0 + i * 0.9;
+        o1.frequency.linearRampToValueAtTime(1460, b + 0.45);
+        o1.frequency.linearRampToValueAtTime(680, b + 0.9);
+        o2.frequency.linearRampToValueAtTime(2190, b + 0.45);
+        o2.frequency.linearRampToValueAtTime(1360, b + 0.9);
+      }
+      o1.connect(m);
+      o2.connect(g2); g2.connect(m);
+      m.connect(comp);
+      const startGain = cfg.escalatingVolume ? 0.38 : 0.85;
+      m.gain.setValueAtTime(0.001, t0);
+      m.gain.linearRampToValueAtTime(startGain, t0 + 0.04);
+      m.gain.linearRampToValueAtTime(0.92, t0 + dur - 0.06);
+      m.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      o1.start(t0); o2.start(t0);
+      o1.stop(t0 + dur + 0.02); o2.stop(t0 + dur + 0.02);
+    } else if (toneId === 'CHIME') {
+      const notes = [
+        [0.00, 0.56, 1046.5, 0.58],
+        [0.40, 0.56, 1318.5, 0.68],
+        [0.80, 0.62, 1568.0, 0.78],
+        [1.28, 1.15, 2093.0, 0.92]
+      ];
+      notes.forEach(([s, d, f, r]) => {
+        const t0 = ctx.currentTime + s;
+        const o1 = ctx.createOscillator();
+        const o2 = ctx.createOscillator();
+        const g = ctx.createGain();
+        const g2 = ctx.createGain();
+        o1.type = 'sine'; o2.type = 'sine';
+        o1.frequency.setValueAtTime(f, t0);
+        o2.frequency.setValueAtTime(f * 2, t0);
+        g2.gain.setValueAtTime(0.24, t0);
+        o1.connect(g); o2.connect(g2); g2.connect(g); g.connect(comp);
+        const peak = rampOrFull(r);
+        g.gain.setValueAtTime(0.001, t0);
+        g.gain.linearRampToValueAtTime(peak, t0 + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + d);
+        o1.start(t0); o2.start(t0);
+        o1.stop(t0 + d + 0.02); o2.stop(t0 + d + 0.02);
+      });
+    } else if (toneId === 'RAPID') {
+      [0, 0.78, 1.56].forEach((base, gIdx) => {
+        const r = rampOrFull(Math.min(1, 0.5 + gIdx * 0.22));
+        [0, 0.18, 0.36].forEach((off) => {
+          scheduleBurst(base + off, 0.12, 1120 + gIdx * 160, r, 'square', 'triangle', 2.0, 0.24);
+        });
+      });
+    } else if (toneId === 'BUZZER') {
+      [[0, 0.72, 0.65], [0.98, 0.96, 0.95]].forEach(([s, d, r]) => {
+        scheduleBurst(s, d, 440, rampOrFull(r), 'sawtooth', 'square', 1.5, 0.34);
+      });
+    } else {
+      // ESCALATING (classic rising 5-beep crescendo)
+      [
+        { start: 0.00, dur: 0.26, freq: 780, vol: 0.24 },
+        { start: 0.48, dur: 0.28, freq: 860, vol: 0.40 },
+        { start: 0.98, dur: 0.32, freq: 940, vol: 0.58 },
+        { start: 1.52, dur: 0.38, freq: 1040, vol: 0.78 },
+        { start: 2.12, dur: 0.62, freq: 1180, vol: 0.95 }
+      ].forEach((b) => scheduleBurst(b.start, b.dur, b.freq, rampOrFull(b.vol)));
+    }
+
+    if (activeAlarmTimer) clearTimeout(activeAlarmTimer);
+    activeAlarmTimer = setTimeout(() => {
+      if (activeAlarmCtx === ctx) {
+        try { ctx.close(); } catch { /* noop */ }
+        activeAlarmCtx = null;
+      }
+      if (onDone) {
+        try { onDone(); } catch { /* noop */ }
+      } else if (autoClearFlag && !alarmLoopRunning && alarmStateCb) {
+        const cb = alarmStateCb;
+        alarmStateCb = null;
+        try { cb(false); } catch { /* noop */ }
+      }
+    }, cycleMs + 250);
   } catch { /* audio blocked before gesture */ }
+}
+
+export function compressImageToQrDataUrl(file, maxSide = 640) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read selected image.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Selected file is not a valid image.'));
+      img.onload = () => {
+        const scale = Math.max(img.width, img.height) > maxSide ? maxSide / Math.max(img.width, img.height) : 1;
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const cctx = canvas.getContext('2d');
+        cctx.fillStyle = '#FFFFFF';
+        cctx.fillRect(0, 0, w, h);
+        cctx.drawImage(img, 0, 0, w, h);
+        const png = canvas.toDataURL('image/png');
+        if (png.length <= 290000) return resolve(png);
+        resolve(canvas.toDataURL('image/jpeg', 0.86));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 // Safe DOM builder — uses textContent for all dynamic strings
@@ -555,7 +840,15 @@ const UI_ICONS = {
   tune: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>`,
   audit: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>`,
   palette: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>`,
-  reset: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>`
+  reset: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>`,
+  qr: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 17h4v4h-4zM17 20v1"/></svg>`,
+  bell: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`,
+  bellOff: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><path d="M18 8a6 6 0 0 0-9.33-5"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`,
+  close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+  fullscreen: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>`,
+  upload: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`,
+  copy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
+  play: `<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>`
 };
 
 export function iconSvg(name, size = 20) {

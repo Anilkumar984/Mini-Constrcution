@@ -1,8 +1,9 @@
 // Setup, Auth, Group Onboarding, Reports, Settings, Expenses, Team, Backup, Business Rules & Audit Logs
 import {
-  BACKUP_SCHEDULES, DEFAULT_FONT_SCALE, DEFAULT_ICON_SCALE, EMOJI_STYLES, EXPENSE_CATEGORIES, FONT_FAMILIES,
-  ICON_STYLES, MAX_FONT_SCALE, MAX_ICON_SCALE, MIN_FONT_SCALE, MIN_ICON_SCALE, PALETTES, PAYMENT_METHODS,
-  PRICING_METHODS, ROLE_META, ROUNDING_MODES, computeDashboard, computeReport, el, emojiBadge, fmtDateTime,
+  ALARM_REPEATS, ALARM_TONES, BACKUP_SCHEDULES, DEFAULT_ALARM_PREFS, DEFAULT_FONT_SCALE, DEFAULT_ICON_SCALE,
+  EMOJI_STYLES, EXPENSE_CATEGORIES, FONT_FAMILIES, ICON_STYLES, MAX_FONT_SCALE, MAX_ICON_SCALE,
+  MIN_FONT_SCALE, MIN_ICON_SCALE, PALETTES, PAYMENT_METHODS, PRICING_METHODS, ROLE_META, ROUNDING_MODES,
+  compressImageToQrDataUrl, computeDashboard, computeReport, el, emojiBadge, fmtDateTime,
   fmtInr, iconSvg, memberName, pricingIncrement, roleCaps, roleDescription, roleLabel,
   sessionOperatorName, todayKolkata, vehicleBadge
 } from './utils.js';
@@ -372,6 +373,14 @@ export function renderSettings(ctx) {
   }
   out.push(settingsTile('Audit History', 'Immutable financial & operational trail', 'audit', () => actions.openSub('audit')));
 
+  const hasQr = Boolean(state.settings?.payment_qr_url);
+  out.push(settingsTile(
+    'Payment QR & Time-Up Alarm',
+    hasQr ? `QR active • ${state.settings?.payment_upi_id || 'Tap to view or change'}` : 'Upload UPI QR code & test 2.8s alarm',
+    'qr',
+    () => actions.openSub('payment_qr')
+  ));
+
   const palObj = PALETTES.find((p) => p.id === state.theme.palette) || PALETTES[0];
   const iconObj = ICON_STYLES.find((s) => s.id === (state.theme.iconStyle || 'APPLE')) || ICON_STYLES[0];
   const fontObj = FONT_FAMILIES.find((f) => f.id === (state.theme.fontFamily || 'PLUS_JAKARTA')) || FONT_FAMILIES[0];
@@ -568,6 +577,235 @@ export function renderAppearance(ctx) {
       })))
     ])
   ];
+}
+
+export function renderPaymentQr(ctx) {
+  const { state, actions } = ctx;
+  const caps = roleCaps(state.activeGroup?.role);
+  const canManage = caps.canManageTeam; // OWNER or ADMIN
+  if (!state.qrDraft || state.qrDraft.groupId !== state.activeGroup?.id) {
+    state.qrDraft = {
+      groupId: state.activeGroup?.id || '',
+      qrUrl: state.settings?.payment_qr_url || '',
+      upiId: state.settings?.payment_upi_id || '',
+      label: state.settings?.payment_qr_label || state.activeGroup?.name || ''
+    };
+  }
+  const d = state.qrDraft;
+
+  const fileIn = el('input', {
+    class: 'file-pick-hidden',
+    type: 'file',
+    accept: 'image/*',
+    onChange: async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        d.qrUrl = await compressImageToQrDataUrl(file);
+        ctx.rerender();
+      } catch (err) {
+        alert(err.message || 'Could not load QR image.');
+      }
+    }
+  });
+
+  const qrBox = el('div', { class: 'qr-white-box' }, [
+    d.qrUrl
+      ? el('img', { src: d.qrUrl, alt: 'Payment QR Code' })
+      : el('div', { class: 'qr-empty' }, [
+        iconSvg('qr', 54),
+        el('div', { style: 'font-weight:700;color:#475569', text: 'No Payment QR uploaded yet' }),
+        el('div', { text: canManage ? 'Tap Upload QR Code Image below to add your UPI QR.' : 'Ask your Admin or Owner to upload the UPI QR in Settings.' })
+      ])
+  ]);
+
+  const out = [
+    subTopBar('Payment QR & Alarm', () => { state.qrDraft = null; actions.goBack(); }),
+    el('div', { class: 'card', style: 'text-align:center' }, [
+      el('div', { style: 'display:flex;align-items:center;justify-content:center;gap:8px;margin-bottom:6px' }, [
+        iconSvg('qr', 20),
+        el('span', { style: 'font-weight:800;font-size:calc(16px * var(--font-scale))', text: canManage ? 'Shared Team Payment QR' : 'Scan & Pay QR' })
+      ]),
+      el('p', {
+        class: 'muted',
+        style: 'font-size:calc(12px * var(--font-scale));margin:0 0 12px',
+        text: 'Shown in Settings and whenever UPI is selected in Advance Payment, Close & Settle, Record Payment, or Pending Pay bills.'
+      }),
+      qrBox,
+      d.label ? el('div', { style: 'font-weight:800;font-size:calc(15px * var(--font-scale));margin-top:12px', text: d.label }) : null,
+      d.upiId.trim() ? el('button', {
+        class: 'btn outline sm mt-8',
+        onClick: () => actions.copyText(d.upiId.trim(), 'Copied UPI ID')
+      }, [iconSvg('copy', 15), ` ${d.upiId.trim()}`]) : null,
+      el('button', {
+        class: 'btn block mt-12',
+        disabled: !d.qrUrl,
+        onClick: () => actions.previewQr({
+          payment_qr_url: d.qrUrl,
+          payment_upi_id: d.upiId.trim(),
+          payment_qr_label: d.label.trim()
+        })
+      }, [iconSvg('fullscreen', 17), ' View Full-Screen QR'])
+    ])
+  ];
+
+  if (canManage) {
+    out.push(el('div', { class: 'card' }, [
+      el('div', { style: 'font-weight:800;font-size:calc(16px * var(--font-scale));margin-bottom:8px', text: 'Admin Setup' }),
+      fileIn,
+      el('button', {
+        class: 'btn outline block',
+        onClick: () => fileIn.click()
+      }, [iconSvg('upload', 17), d.qrUrl ? 'Replace QR Code Image' : 'Upload QR Code Image']),
+      el('label', { text: 'Payee / Shop Name (shown under QR)' }),
+      el('input', { value: d.label, placeholder: 'e.g. Mini Construction Zone', onInput: (e) => { d.label = e.target.value; } }),
+      el('label', { text: 'UPI ID (optional, for 1-tap copy)' }),
+      el('input', { value: d.upiId, placeholder: 'e.g. yourshop@ybl', onInput: (e) => { d.upiId = e.target.value; } }),
+      el('button', {
+        class: 'btn lg block mt-12',
+        disabled: state.busy,
+        text: 'Save & Share QR Everywhere',
+        onClick: async () => {
+          await actions.savePaymentQr(d.qrUrl, d.upiId, d.label);
+          state.qrDraft = null;
+          ctx.rerender();
+        }
+      }),
+      d.qrUrl ? el('button', {
+        class: 'btn danger block mt-8',
+        disabled: state.busy,
+        text: 'Remove QR Code',
+        onClick: async () => {
+          d.qrUrl = '';
+          await actions.savePaymentQr(null, d.upiId, d.label);
+          state.qrDraft = null;
+          ctx.rerender();
+        }
+      }) : null
+    ]));
+  }
+
+  const ap = { ...DEFAULT_ALARM_PREFS, ...(state.alarmPrefs || {}) };
+  const volBadgeEl = el('span', {
+    class: `alarm-vol-pill ${(ap.volumePercent >= 95 || ap.maxVolumeBoost) ? 'max' : ''}`.trim(),
+    text: ap.volumePercent >= 100 ? '100% MAX' : `${ap.volumePercent}%`
+  });
+  const volSlider = el('input', {
+    type: 'range',
+    class: 'appearance-range',
+    min: '10',
+    max: '100',
+    step: '5',
+    value: String(ap.volumePercent),
+    onInput: (e) => {
+      const v = Number(e.target.value || 100);
+      volBadgeEl.textContent = v >= 100 ? '100% MAX' : `${v}%`;
+      volBadgeEl.classList.toggle('max', v >= 95 || ap.maxVolumeBoost);
+      actions.updateAlarmPrefs({ volumePercent: v }, true);
+    },
+    onChange: (e) => {
+      actions.updateAlarmPrefs({ volumePercent: Number(e.target.value || 100) });
+    }
+  });
+
+  const makeToggleRow = (title, sub, checked, onToggle) => el('label', { class: 'alarm-toggle-row' }, [
+    el('div', { style: 'min-width:0;flex:1' }, [
+      el('div', { style: 'font-weight:700;font-size:calc(13px * var(--font-scale))', text: title }),
+      el('div', { class: 'muted', style: 'font-size:calc(11px * var(--font-scale))', text: sub })
+    ]),
+    el('input', {
+      type: 'checkbox',
+      class: 'alarm-switch',
+      checked: checked ? 'checked' : false,
+      onChange: (e) => onToggle(e.target.checked)
+    })
+  ]);
+
+  out.push(el('div', { class: 'card' }, [
+    el('div', { style: 'display:flex;align-items:center;gap:8px;margin-bottom:4px' }, [
+      el('span', { style: 'color:#d93025;display:inline-flex' }, [iconSvg('bell', 20)]),
+      el('span', { style: 'font-weight:800;font-size:calc(16px * var(--font-scale))', text: 'Time-Up Red Alert & Sound' })
+    ]),
+    el('p', {
+      class: 'muted',
+      style: 'font-size:calc(12px * var(--font-scale));margin:0 0 12px',
+      text: 'Customize alarm tone, max volume boost, vibration, repeat count, and pulsing red alert banner.'
+    }),
+    el('div', { style: 'font-weight:700;font-size:calc(13px * var(--font-scale));margin-bottom:8px', text: 'Alarm Sound / Tone (tap to preview)' }),
+    el('div', { class: 'alarm-tone-list' }, ALARM_TONES.map((tone) => {
+      const sel = ap.tone === tone.id;
+      return el('button', {
+        class: `alarm-tone-card ${sel ? 'selected' : ''}`.trim(),
+        onClick: () => actions.previewAlarmTone(tone.id)
+      }, [
+        el('div', { style: 'min-width:0;flex:1;text-align:left' }, [
+          el('div', { class: 't-name', text: tone.label }),
+          el('div', { class: 't-sub', text: tone.subtitle })
+        ]),
+        el('div', { style: 'display:flex;align-items:center;gap:6px;flex-shrink:0' }, [
+          sel ? el('span', { class: 'alarm-active-chip', text: 'ACTIVE' }) : null,
+          el('span', { class: 't-play' }, [iconSvg('play', 14)])
+        ])
+      ]);
+    })),
+    el('div', { class: 'divider' }),
+    el('div', { class: 'appearance-slider-head' }, [
+      el('label', { text: 'Alarm Volume' }),
+      volBadgeEl
+    ]),
+    volSlider,
+    el('div', { class: 'chip-row wrap mt-8' }, [
+      [50, '50%'], [75, '75%'], [100, 'MAX 100%']
+    ].map(([pct, lbl]) => el('button', {
+      class: `chip ${ap.volumePercent === pct ? 'selected' : ''}`,
+      text: lbl,
+      onClick: () => actions.updateAlarmPrefs({ volumePercent: pct })
+    }))),
+    el('div', { class: 'mt-8' }, [
+      makeToggleRow(
+        'Max Volume Boost',
+        'Uses audio limiter boost so alerts cut clearly through noisy play zones.',
+        ap.maxVolumeBoost,
+        (on) => actions.updateAlarmPrefs({ maxVolumeBoost: on, volumePercent: on ? 100 : ap.volumePercent })
+      ),
+      makeToggleRow(
+        'Increasing Volume Ramp',
+        'OFF = full loudness from the very first beep.',
+        ap.escalatingVolume,
+        (on) => actions.updateAlarmPrefs({ escalatingVolume: on })
+      ),
+      makeToggleRow(
+        'Red Flashing Alert',
+        'Pulses bright red alert banner & timer tile when any toy hits time-up.',
+        ap.redAlertFlash,
+        (on) => actions.updateAlarmPrefs({ redAlertFlash: on })
+      ),
+      makeToggleRow(
+        'Vibration Alert',
+        'Matches the selected tone with vibration pulses on supported devices.',
+        ap.vibrate,
+        (on) => actions.updateAlarmPrefs({ vibrate: on })
+      )
+    ]),
+    el('label', { text: 'Repeat Duration' }),
+    el('div', { class: 'chip-row wrap' }, ALARM_REPEATS.map((r) => el('button', {
+      class: `chip ${ap.repeatCycles === r.cycles ? 'selected' : ''}`,
+      text: r.label,
+      onClick: () => actions.updateAlarmPrefs({ repeatCycles: r.cycles })
+    }))),
+    state.alarmPlaying
+      ? el('button', {
+        class: 'btn danger lg block mt-12',
+        onClick: () => actions.stopAlarm(null)
+      }, [iconSvg('bellOff', 18), ' Stop Alarm'])
+      : el('button', {
+        class: 'btn outline lg block mt-12',
+        style: 'border-color:#d93025;color:#b3261e',
+        onClick: actions.testAlarm
+      }, [iconSvg('bell', 18), ' Test Red Alert & Sound'])
+  ]));
+
+  return out;
 }
 
 export function renderExpenses(ctx) {

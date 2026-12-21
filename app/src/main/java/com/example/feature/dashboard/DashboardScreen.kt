@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.MoneyOff
 import androidx.compose.material.icons.outlined.PendingActions
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Button
@@ -38,6 +39,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +64,7 @@ import com.example.core.domain.ToyStatus
 import com.example.ui.MainUiState
 import com.example.ui.components.ConnectionBadge
 import com.example.ui.components.KpiTile
+import com.example.ui.components.PaymentQrDialog
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.ToyCategoryIconBadge
 import com.example.ui.components.ToyStatusChip
@@ -72,9 +78,11 @@ fun DashboardScreen(
     onOpenSession: (String) -> Unit,
     onOpenToys: () -> Unit,
     onRetryDrafts: () -> Unit,
-    onExtendSession: (String, Int) -> Unit = { _, _ -> }
+    onExtendSession: (String, Int) -> Unit = { _, _ -> },
+    onOpenPaymentQrSettings: () -> Unit = {}
 ) {
     val dash = state.dashboard
+    var showQrDialog by remember { mutableStateOf(false) }
     val activeSessionsByToy = state.sessions
         .filter { it.status.isLive }
         .associateBy { it.toyId }
@@ -110,11 +118,24 @@ fun DashboardScreen(
                         ConnectionBadge(state.connectionStatus)
                     }
                 }
-                IconButton(
-                    onClick = onRefresh,
-                    modifier = Modifier.testTag("dashboard_refresh_button")
-                ) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.cd_refresh))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { showQrDialog = true },
+                        modifier = Modifier.testTag("dashboard_quick_qr_button")
+                    ) {
+                        Icon(
+                            Icons.Outlined.QrCode2,
+                            contentDescription = "Show Payment QR",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onRefresh,
+                        modifier = Modifier.testTag("dashboard_refresh_button")
+                    ) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.cd_refresh))
+                    }
                 }
             }
         }
@@ -235,8 +256,8 @@ fun DashboardScreen(
                                 .testTag("dashboard_start_session_button")
                         ) {
                             Icon(Icons.Outlined.PlayArrow, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Start Rental Session", style = MaterialTheme.typography.labelLarge)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Start Session", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -373,6 +394,20 @@ fun DashboardScreen(
                 )
             }
         }
+    }
+
+    if (showQrDialog) {
+        PaymentQrDialog(
+            settings = state.settings,
+            groupName = state.activeGroup?.name.orEmpty(),
+            title = "Scan & Pay (UPI QR)",
+            canManageQr = state.myRole.canManageTeam,
+            onManageQr = {
+                showQrDialog = false
+                onOpenPaymentQrSettings()
+            },
+            onDismiss = { showQrDialog = false }
+        )
     }
 }
 

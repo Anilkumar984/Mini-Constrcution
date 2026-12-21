@@ -23,11 +23,13 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -50,6 +52,7 @@ import com.example.core.domain.RentalSession
 import com.example.core.domain.SessionStatus
 import com.example.ui.MainUiState
 import com.example.ui.components.DateRangePickerModal
+import com.example.ui.components.PaymentQrDialog
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SessionStatusChip
 import com.example.ui.components.SingleDatePickerDialog
@@ -71,7 +74,8 @@ fun SessionsScreen(
     onOpenSession: (String) -> Unit,
     onPause: (String) -> Unit,
     onResume: (String) -> Unit,
-    onWaiveBalance: (String, String) -> Unit = { _, _ -> }
+    onWaiveBalance: (String, String) -> Unit = { _, _ -> },
+    onOpenPaymentQrSettings: () -> Unit = {}
 ) {
     val today = remember { TimezoneUtils.todayKolkata() }
     var tab by remember { mutableIntStateOf(0) } // 0=Live, 1=Pending Pay, 2=Completed
@@ -81,6 +85,8 @@ fun SessionsScreen(
     var showSingleDatePicker by remember { mutableStateOf(false) }
     var showRangePicker by remember { mutableStateOf(false) }
     var waivingSession by remember { mutableStateOf<RentalSession?>(null) }
+    var qrAmountToShow by remember { mutableStateOf<Double?>(null) }
+    var showQrDialog by remember { mutableStateOf(false) }
 
     val activeRange: Pair<LocalDate, LocalDate>? = remember(datePreset, customStart, customEnd, today) {
         when (datePreset) {
@@ -377,7 +383,8 @@ fun SessionsScreen(
                         } else if (!session.status.isLive && session.balanceAmount > 0.009 && state.myRole.canOperateSessions) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 OutlinedButton(
                                     onClick = { waivingSession = session },
@@ -387,6 +394,12 @@ fun SessionsScreen(
                                     Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Complete (₹0)")
+                                }
+                                IconButton(
+                                    onClick = { qrAmountToShow = session.balanceAmount; showQrDialog = true },
+                                    modifier = Modifier.testTag("pending_qr_${session.id}")
+                                ) {
+                                    Icon(Icons.Outlined.QrCode2, contentDescription = "Show Payment QR", tint = MaterialTheme.colorScheme.primary)
                                 }
                                 Button(
                                     onClick = { onOpenSession(session.id) },
@@ -439,6 +452,18 @@ fun SessionsScreen(
                 onWaiveBalance(target.id, reason)
                 waivingSession = null
             }
+        )
+    }
+
+    if (showQrDialog) {
+        PaymentQrDialog(
+            settings = state.settings,
+            groupName = state.activeGroup?.name.orEmpty(),
+            amountDue = qrAmountToShow,
+            title = if (qrAmountToShow != null) "Pay Remaining via UPI" else "Quick Payment QR",
+            canManageQr = state.myRole.canManageTeam,
+            onManageQr = onOpenPaymentQrSettings,
+            onDismiss = { showQrDialog = false }
         )
     }
 }
