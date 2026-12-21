@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -12,6 +13,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Dashboard
@@ -59,12 +65,14 @@ import com.example.feature.reports.ReportsScreen
 import com.example.feature.sessions.ActiveSessionDetailScreen
 import com.example.feature.sessions.SessionsScreen
 import com.example.feature.sessions.StartSessionScreen
+import com.example.feature.settings.AppearanceSettingsScreen
 import com.example.feature.settings.AuditLogsScreen
 import com.example.feature.settings.BusinessSettingsScreen
 import com.example.feature.settings.SettingsScreen
 import com.example.feature.team.TeamScreen
 import com.example.feature.toys.ToysScreen
 import com.example.ui.MainViewModel
+import com.example.ui.theme.LocalIconScale
 import com.example.ui.theme.MiniConstructionTheme
 
 object AppRoutes {
@@ -80,6 +88,7 @@ object AppRoutes {
     const val BACKUP = "backup"
     const val BUSINESS_SETTINGS = "business_settings"
     const val AUDIT_LOGS = "audit_logs"
+    const val APPEARANCE = "appearance"
 }
 
 private data class TopTab(
@@ -107,16 +116,46 @@ class MainActivity : ComponentActivity() {
             val systemDark = isSystemInDarkTheme()
             val useDark = if (state.followSystemTheme) systemDark else state.darkTheme
 
-            MiniConstructionTheme(darkTheme = useDark, palette = state.themePalette) {
-                MiniConstructionRoot(vm = vm, state = state)
+            MiniConstructionTheme(
+                darkTheme = useDark,
+                palette = state.themePalette,
+                fontFamily = state.fontFamily,
+                fontScale = state.fontScale,
+                iconScale = state.iconScale,
+                iconStyle = state.iconStyle,
+                emojiStyle = state.emojiStyle
+            ) {
+                MiniConstructionRoot(vm = vm, state = state, isDark = useDark)
             }
         }
     }
 }
 
 @Composable
-private fun MiniConstructionRoot(vm: MainViewModel, state: com.example.ui.MainUiState) {
+private fun MiniConstructionRoot(
+    vm: MainViewModel,
+    state: com.example.ui.MainUiState,
+    isDark: Boolean
+) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val showDualGlow = isDark && state.themePalette.isDualGradient
+    val bgModifier = if (showDualGlow) {
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        state.themePalette.heroStart.copy(alpha = 0.22f),
+                        Color.Transparent
+                    ),
+                    center = Offset(180f, 120f),
+                    radius = 900f
+                )
+            )
+    } else {
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+    }
 
     LaunchedEffect(state.errorMessage, state.infoMessage) {
         val msg = state.errorMessage ?: state.infoMessage
@@ -177,10 +216,11 @@ private fun MiniConstructionRoot(vm: MainViewModel, state: com.example.ui.MainUi
     val currentRoute = backStack?.destination?.route
     val showChrome = currentRoute in topTabs.map { it.route }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(bgModifier) {
         val useRail = maxWidth >= 700.dp
 
         Scaffold(
+            containerColor = if (showDualGlow) Color.Transparent else MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
@@ -198,9 +238,11 @@ private fun MiniConstructionRoot(vm: MainViewModel, state: com.example.ui.MainUi
                                     }
                                 },
                                 icon = {
+                                    val navIconDp = (22f * LocalIconScale.current).dp
                                     Icon(
                                         imageVector = if (selected) tab.selectedIcon else tab.icon,
-                                        contentDescription = tab.label
+                                        contentDescription = tab.label,
+                                        modifier = Modifier.size(navIconDp)
                                     )
                                 },
                                 label = { Text(tab.label) },
@@ -230,9 +272,11 @@ private fun MiniConstructionRoot(vm: MainViewModel, state: com.example.ui.MainUi
                                     }
                                 },
                                 icon = {
+                                    val navIconDp = (22f * LocalIconScale.current).dp
                                     Icon(
                                         imageVector = if (selected) tab.selectedIcon else tab.icon,
-                                        contentDescription = tab.label
+                                        contentDescription = tab.label,
+                                        modifier = Modifier.size(navIconDp)
                                     )
                                 },
                                 label = { Text(tab.label) }
@@ -298,11 +342,24 @@ private fun MiniConstructionRoot(vm: MainViewModel, state: com.example.ui.MainUi
                             onOpenBackup = { navController.navigate(AppRoutes.BACKUP) },
                             onOpenBusinessSettings = { navController.navigate(AppRoutes.BUSINESS_SETTINGS) },
                             onOpenAuditLogs = { navController.navigate(AppRoutes.AUDIT_LOGS) },
+                            onOpenAppearance = { navController.navigate(AppRoutes.APPEARANCE) },
                             onSelectGroup = vm::selectGroup,
-                            onSetTheme = vm::setTheme,
-                            onSetThemePalette = vm::setThemePalette,
                             onSetPwaUrl = vm::setPwaUrl,
                             onSignOut = vm::signOut
+                        )
+                    }
+                    composable(AppRoutes.APPEARANCE) {
+                        AppearanceSettingsScreen(
+                            state = state,
+                            onBack = { navController.popBackStack() },
+                            onSetTheme = vm::setTheme,
+                            onSetThemePalette = vm::setThemePalette,
+                            onSetFontFamily = vm::setFontFamily,
+                            onSetFontScale = vm::setFontScale,
+                            onSetIconScale = vm::setIconScale,
+                            onSetIconStyle = vm::setIconStyle,
+                            onSetEmojiStyle = vm::setEmojiStyle,
+                            onResetAppearance = vm::resetAppearance
                         )
                     }
                     composable(

@@ -8,10 +8,11 @@ import {
 } from './api.js';
 import { downloadCsvExport, downloadExcelExport } from './export.js';
 import {
+  DEFAULT_FONT_SCALE, DEFAULT_ICON_SCALE, MAX_FONT_SCALE, MAX_ICON_SCALE, MIN_FONT_SCALE, MIN_ICON_SCALE,
   calculateBill, el, generateInviteCode, iconSvg, isLiveStatus, playBeep, roleCaps, roleLabel, todayKolkata, vehicleBadge
 } from './utils.js';
 import {
-  renderAuditLogs, renderAuth, renderBackup, renderBusinessSettings, renderExpenses,
+  renderAppearance, renderAuditLogs, renderAuth, renderBackup, renderBusinessSettings, renderExpenses,
   renderGroupOnboarding, renderReports, renderSettings, renderSetup, renderTeam
 } from './views_admin.js';
 import {
@@ -39,7 +40,16 @@ const saveJson = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 const state = {
   cfg: loadJson(LS_CFG, null),
   auth: loadJson(LS_AUTH, null),
-  theme: loadJson(LS_THEME, { palette: 'GOOGLE', mode: 'SYSTEM' }),
+  theme: {
+    palette: 'GOOGLE',
+    mode: 'SYSTEM',
+    fontFamily: 'PLUS_JAKARTA',
+    fontScale: DEFAULT_FONT_SCALE,
+    iconScale: DEFAULT_ICON_SCALE,
+    iconStyle: 'APPLE',
+    emojiStyle: 'APPLE',
+    ...(loadJson(LS_THEME, {}) || {})
+  },
   apkFrame: loadJson(LS_FRAME, false),
   groupId: localStorage.getItem(LS_GROUP) || '',
   groups: [],
@@ -94,11 +104,30 @@ function applyTheme() {
   const sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
   const effective = pref === 'SYSTEM' ? (sysDark ? 'DARK' : 'LIGHT') : pref;
   const palette = (!state.theme.palette || state.theme.palette === 'AMBER') ? 'GOOGLE' : state.theme.palette;
+  const fontFamily = state.theme.fontFamily || 'PLUS_JAKARTA';
+  const fontScale = Math.min(MAX_FONT_SCALE, Math.max(MIN_FONT_SCALE, Number(state.theme.fontScale) || DEFAULT_FONT_SCALE));
+  const iconScale = Math.min(MAX_ICON_SCALE, Math.max(MIN_ICON_SCALE, Number(state.theme.iconScale) || DEFAULT_ICON_SCALE));
+  const iconStyle = state.theme.iconStyle || 'APPLE';
+  const emojiStyle = state.theme.emojiStyle || 'APPLE';
   state.theme.palette = palette;
+  state.theme.fontFamily = fontFamily;
+  state.theme.fontScale = fontScale;
+  state.theme.iconScale = iconScale;
+  state.theme.iconStyle = iconStyle;
+  state.theme.emojiStyle = emojiStyle;
   document.documentElement.dataset.palette = palette;
   document.documentElement.dataset.mode = effective;
+  document.documentElement.dataset.font = fontFamily;
+  document.documentElement.dataset.iconStyle = iconStyle;
+  document.documentElement.dataset.emojiStyle = emojiStyle;
+  document.documentElement.style.setProperty('--font-scale', String(fontScale));
+  document.documentElement.style.setProperty('--icon-scale', String(iconScale));
   document.body.classList.toggle('apk-frame', Boolean(state.apkFrame));
-  const themeColors = { GOOGLE: '#1A73E8', OCEAN: '#0B57D0', EMERALD: '#188038', SUNSET: '#D94A1F' };
+  const themeColors = {
+    GOOGLE: '#1A73E8', INDIGO_VIOLET: '#6366F1', OCEAN_CYAN: '#0EA5E9',
+    EMERALD_MINT: '#10B981', SUNSET_ROSE: '#EC4899',
+    OCEAN: '#0B57D0', EMERALD: '#188038', SUNSET: '#D94A1F'
+  };
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', themeColors[palette] || '#1A73E8');
 }
@@ -197,6 +226,47 @@ const actions = {
     state.theme.palette = palette;
     saveJson(LS_THEME, state.theme);
     applyTheme();
+    rerender();
+  },
+  setFontFamily: (fontFamily) => {
+    state.theme.fontFamily = fontFamily;
+    saveJson(LS_THEME, state.theme);
+    applyTheme();
+    rerender();
+  },
+  setFontScale: (scale, skipRerender = false) => {
+    state.theme.fontScale = Math.min(MAX_FONT_SCALE, Math.max(MIN_FONT_SCALE, Number(scale) || DEFAULT_FONT_SCALE));
+    saveJson(LS_THEME, state.theme);
+    applyTheme();
+    if (!skipRerender) rerender();
+  },
+  setIconScale: (scale, skipRerender = false) => {
+    state.theme.iconScale = Math.min(MAX_ICON_SCALE, Math.max(MIN_ICON_SCALE, Number(scale) || DEFAULT_ICON_SCALE));
+    saveJson(LS_THEME, state.theme);
+    applyTheme();
+    if (!skipRerender) rerender();
+  },
+  setIconStyle: (iconStyle) => {
+    state.theme.iconStyle = iconStyle;
+    saveJson(LS_THEME, state.theme);
+    applyTheme();
+    rerender();
+  },
+  setEmojiStyle: (emojiStyle) => {
+    state.theme.emojiStyle = emojiStyle;
+    saveJson(LS_THEME, state.theme);
+    applyTheme();
+    rerender();
+  },
+  resetAppearance: () => {
+    state.theme.fontFamily = 'PLUS_JAKARTA';
+    state.theme.fontScale = DEFAULT_FONT_SCALE;
+    state.theme.iconScale = DEFAULT_ICON_SCALE;
+    state.theme.iconStyle = 'APPLE';
+    state.theme.emojiStyle = 'APPLE';
+    saveJson(LS_THEME, state.theme);
+    applyTheme();
+    toast('Appearance reset to default.');
     rerender();
   },
   saveSupabaseConfig: (url, anonKey) => {
@@ -718,7 +788,8 @@ function rerender(preserveFocus = false) {
     team: renderTeam,
     backup: renderBackup,
     business: renderBusinessSettings,
-    audit: renderAuditLogs
+    audit: renderAuditLogs,
+    appearance: renderAppearance
   };
   const nodes = (views[state.route] || renderDashboard)(ctx) || [];
   nodes.forEach((n) => n && app.appendChild(n));

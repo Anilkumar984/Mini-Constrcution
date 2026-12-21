@@ -12,10 +12,10 @@ function statusPillClass(st) {
   return 'neutral';
 }
 
-function kvRow(k, v, cls = '') {
+function kvRow(k, v, cls = '', valAttrs = {}) {
   return el('div', { class: 'kv-row' }, [
     el('span', { class: 'k', text: k }),
-    el('span', { class: `v ${cls}`.trim(), text: v })
+    el('span', { class: `v ${cls}`.trim(), text: v, ...valAttrs })
   ]);
 }
 
@@ -45,7 +45,12 @@ export function renderDashboard(ctx) {
         el('span', { class: `pill ${state.online ? (state.busy ? 'primary' : 'ok') : 'err'}`, text: state.online ? (state.busy ? 'SYNCING' : 'ONLINE') : 'OFFLINE' })
       ])
     ]),
-    el('div', { style: 'display:flex;gap:2px;align-items:center' }, [
+    el('div', { style: 'display:flex;gap:4px;align-items:center' }, [
+      !state.pwaInstalled && state.pwaInstallable ? el('button', {
+        class: 'btn sm', text: 'Install', onClick: actions.installPwa
+      }) : (!state.pwaInstalled && state.pwaIsIOS ? el('button', {
+        class: 'btn outline sm', text: 'Install', onClick: actions.openIOSInstallGuide
+      }) : null),
       window.innerWidth >= 700 ? el('button', {
         class: 'icon-btn', title: state.apkFrame ? 'Switch to Wide View' : 'Switch to Phone APK View',
         onClick: actions.toggleApkFrame
@@ -111,9 +116,14 @@ export function renderDashboard(ctx) {
             el('div', { class: 'tile-cat', text: toy.category })
           ])
         ]),
-        el('div', { class: 'tile-clock', text: bill ? fmtClock(bill.sec) : (toy.status === 'MAINTENANCE' ? 'SERV' : 'READY') }),
+        el('div', {
+          class: 'tile-clock',
+          'data-live-clock': live ? live.id : null,
+          text: bill ? fmtClock(bill.sec) : (toy.status === 'MAINTENANCE' ? 'SERV' : 'READY')
+        }),
         el('div', {
           class: 'tile-sub',
+          'data-live-tile-sub': live ? live.id : null,
           text: isTimeUp ? `⏰ TIME UP (${planned}m)!`
             : (bill ? `${fmtInr(bill.total)} • ${planned ? `${Math.floor(bill.sec / 60)}/${planned}m` : 'Open'}` : `Tap • ${fmtInr(toy.rental_rate)}`)
         }),
@@ -190,11 +200,11 @@ export function renderDashboard(ctx) {
           ]),
           el('div', { style: 'display:flex;gap:14px;text-align:right' }, [
             el('div', {}, [
-              el('div', { class: 'mono', style: 'font-weight:800;font-size:15px', text: fmtClock(bill.sec) }),
+              el('div', { class: 'mono', 'data-live-clock': live.id, style: 'font-weight:800;font-size:15px', text: fmtClock(bill.sec) }),
               el('div', { style: 'font-size:10px;opacity:0.7', text: live.status === 'PAUSED' ? 'PAUSED' : 'ELAPSED' })
             ]),
             el('div', {}, [
-              el('div', { class: 'mono', style: 'font-weight:800;font-size:15px', text: fmtInr(bill.total) }),
+              el('div', { class: 'mono', 'data-live-total': live.id, style: 'font-weight:800;font-size:15px', text: fmtInr(bill.total) }),
               el('div', { style: 'font-size:10px;opacity:0.7', text: 'EST. BILL' })
             ])
           ])
@@ -349,15 +359,15 @@ export function renderSessions(ctx) {
       el('div', { class: 'hero-row', style: 'margin:12px 0 0' }, [
         el('div', {}, [
           el('div', { class: 'muted', style: 'font-size:11px', text: 'Elapsed' }),
-          el('div', { class: 'mono', style: 'font-weight:800;font-size:16px', text: fmtClock(calc.sec) })
+          el('div', { class: 'mono', 'data-live-clock': live ? s.id : null, style: 'font-weight:800;font-size:16px', text: fmtClock(calc.sec) })
         ]),
         el('div', { style: 'text-align:center' }, [
           el('div', { class: 'muted', style: 'font-size:11px', text: live ? 'Est. Bill' : 'Total' }),
-          el('div', { class: 'mono', style: 'font-weight:800;font-size:16px;color:var(--primary)', text: fmtInr(live ? calc.total : s.total_amount) })
+          el('div', { class: 'mono', 'data-live-total': live ? s.id : null, style: 'font-weight:800;font-size:16px;color:var(--primary)', text: fmtInr(live ? calc.total : s.total_amount) })
         ]),
         el('div', { style: 'text-align:right' }, [
           el('div', { class: 'muted', style: 'font-size:11px', text: 'Due' }),
-          el('div', { class: 'mono', style: `font-weight:800;font-size:15px;color:${due > 0.009 ? 'var(--danger)' : 'var(--tertiary)'}`, text: fmtInr(Math.max(0, due)) })
+          el('div', { class: 'mono', 'data-live-due': live ? s.id : null, style: `font-weight:800;font-size:15px;color:${due > 0.009 ? 'var(--danger)' : 'var(--tertiary)'}`, text: fmtInr(Math.max(0, due)) })
         ])
       ]),
       live && caps.canOperateSessions ? el('div', { class: 'btn-row mt-12' }, [
@@ -527,11 +537,12 @@ export function renderSessionDetail(ctx) {
       el('span', { class: `pill ${statusPillClass(s.status)}`, text: s.status }),
       isTimeUp ? el('span', { class: 'pill err', text: 'TIME UP' }) : null
     ]),
-    el('div', { class: 'clock', text: fmtClock(calc.sec) }),
-    el('div', { class: 'meta', text: `${planned > 0 ? `Planned: ${planned}m • ` : ''}Billable: ${live ? calc.billMins : s.billable_minutes} min • Started ${fmtTimeOnly(s.started_at)}` }),
-    el('div', { class: 'bill', text: fmtInr(live ? calc.total : s.total_amount) }),
+    el('div', { class: 'clock', 'data-live-clock': live ? s.id : null, text: fmtClock(calc.sec) }),
+    el('div', { class: 'meta', 'data-live-meta': live ? s.id : null, text: `${planned > 0 ? `Planned: ${planned}m • ` : ''}Billable: ${live ? calc.billMins : s.billable_minutes} min • Started ${fmtTimeOnly(s.started_at)}` }),
+    el('div', { class: 'bill', 'data-live-total': live ? s.id : null, text: fmtInr(live ? calc.total : s.total_amount) }),
     el('div', {
       class: 'mono',
+      'data-live-bal-banner': live ? s.id : null,
       style: `font-size:13px;font-weight:700;margin-top:3px;color:${bal > 0.009 ? '#fad2cf' : '#81c995'}`,
       text: bal > 0.009 ? `Remaining: ${fmtInr(bal)}` : 'Remaining: ₹0 (Settled)'
     }),
@@ -565,14 +576,14 @@ export function renderSessionDetail(ctx) {
       ? el('div', { class: 'notice', style: 'margin:6px 0 4px;font-size:12px', text: 'Team handoff enabled: any Owner, Admin, or Operator can update details or close this session.' })
       : null,
     el('div', { class: 'divider' }),
-    kvRow('Subtotal', fmtInr(live ? calc.subtotal : s.subtotal_amount), 'mono'),
+    kvRow('Subtotal', fmtInr(live ? calc.subtotal : s.subtotal_amount), 'mono', live ? { 'data-live-subtotal': s.id } : {}),
     Number(s.discount_amount || 0) > 0 ? kvRow('Discount', `-${fmtInr(s.discount_amount)}`, 'mono') : null,
     Number(s.adjustment_amount || 0) !== 0 ? kvRow('Adjustment', fmtInr(s.adjustment_amount), 'mono') : null,
-    kvRow('Total Bill', fmtInr(live ? calc.total : s.total_amount), 'mono'),
+    kvRow('Total Bill', fmtInr(live ? calc.total : s.total_amount), 'mono', live ? { 'data-live-total': s.id } : {}),
     kvRow('Total Paid', fmtInr(s.paid_amount), 'mono'),
     Number(s.refunded_amount || 0) > 0 ? kvRow('Refunded', fmtInr(s.refunded_amount), 'mono') : null,
     el('div', { class: 'divider' }),
-    kvRow(bal < -0.009 ? 'Overpaid / Credit' : 'Remaining Amount', fmtInr(Math.abs(bal)), `mono ${bal > 0.009 ? 'err' : 'ok'}`)
+    kvRow(bal < -0.009 ? 'Overpaid / Credit' : 'Remaining Amount', fmtInr(Math.abs(bal)), `mono ${bal > 0.009 ? 'err' : 'ok'}`, live ? { 'data-live-bal-kv': s.id } : {})
   ]));
 
   out.push(el('div', { class: 'btn-row mb-8' }, [

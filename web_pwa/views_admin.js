@@ -1,8 +1,10 @@
 // Setup, Auth, Group Onboarding, Reports, Settings, Expenses, Team, Backup, Business Rules & Audit Logs
 import {
-  BACKUP_SCHEDULES, EXPENSE_CATEGORIES, PALETTES, PAYMENT_METHODS, PRICING_METHODS, ROLE_META, ROUNDING_MODES,
-  computeDashboard, computeReport, el, fmtDateTime, fmtInr, iconSvg, memberName, pricingIncrement, roleCaps,
-  roleDescription, roleLabel, sessionOperatorName, todayKolkata, vehicleBadge
+  BACKUP_SCHEDULES, DEFAULT_FONT_SCALE, DEFAULT_ICON_SCALE, EMOJI_STYLES, EXPENSE_CATEGORIES, FONT_FAMILIES,
+  ICON_STYLES, MAX_FONT_SCALE, MAX_ICON_SCALE, MIN_FONT_SCALE, MIN_ICON_SCALE, PALETTES, PAYMENT_METHODS,
+  PRICING_METHODS, ROLE_META, ROUNDING_MODES, computeDashboard, computeReport, el, emojiBadge, fmtDateTime,
+  fmtInr, iconSvg, memberName, pricingIncrement, roleCaps, roleDescription, roleLabel,
+  sessionOperatorName, todayKolkata, vehicleBadge
 } from './utils.js';
 
 function subTopBar(title, onBack, trailing = null) {
@@ -331,8 +333,9 @@ export function renderReports(ctx) {
   return out;
 }
 
-function settingsTile(title, subtitle, onClick) {
+function settingsTile(title, subtitle, iconName, onClick) {
   return el('button', { class: 'settings-tile', onClick }, [
+    el('span', { class: 'st-icon-box' }, [iconSvg(iconName, 20)]),
     el('div', { class: 'st-body' }, [
       el('div', { class: 'st-title', text: title }),
       el('div', { class: 'st-sub', text: subtitle })
@@ -346,8 +349,8 @@ export function renderSettings(ctx) {
   const caps = roleCaps(state.activeGroup?.role);
   const out = [
     el('div', { style: 'margin:6px 0 12px' }, [
-      el('h1', { style: 'margin:0;font-size:26px;font-weight:800', text: 'Settings' }),
-      el('div', { class: 'muted', style: 'font-size:13px', text: `${state.auth?.user?.email || ''} • ${caps.role}` })
+      el('h1', { style: 'margin:0;font-size:calc(25px * var(--font-scale));font-weight:800', text: 'Settings' }),
+      el('div', { class: 'muted', style: 'font-size:calc(13px * var(--font-scale))', text: `${state.auth?.user?.email || ''} • ${caps.role}` })
     ])
   ];
 
@@ -361,32 +364,23 @@ export function renderSettings(ctx) {
     ]));
   }
 
-  out.push(settingsTile('Expenses Ledger', 'Track batteries, repairs, stall costs & receipts', () => actions.openSub('expenses')));
-  out.push(settingsTile('Team & Invitations', 'Roles: OWNER, ADMIN, OPERATOR, VIEWER', () => actions.openSub('team')));
-  out.push(settingsTile('Backup & Export', 'CSV, 7-sheet Excel (.xlsx), backup schedule', () => actions.openSub('backup')));
+  out.push(settingsTile('Expenses Ledger', 'Track batteries, repairs, stall costs & receipts', 'expenses', () => actions.openSub('expenses')));
+  out.push(settingsTile('Team & Invitations', 'Roles: OWNER, ADMIN, OPERATOR, VIEWER', 'team', () => actions.openSub('team')));
+  out.push(settingsTile('Backup & Export', 'CSV, 7-sheet Excel (.xlsx), backup schedule', 'backup', () => actions.openSub('backup')));
   if (caps.canEditSettings) {
-    out.push(settingsTile('Business & Billing Rules', 'Timezone (Asia/Kolkata), default increments', () => actions.openSub('business')));
+    out.push(settingsTile('Business & Billing Rules', 'Timezone (Asia/Kolkata), default increments', 'tune', () => actions.openSub('business')));
   }
-  out.push(settingsTile('Audit History', 'Immutable financial & operational trail', () => actions.openSub('audit')));
+  out.push(settingsTile('Audit History', 'Immutable financial & operational trail', 'audit', () => actions.openSub('audit')));
 
-  // Appearance & Themes
-  out.push(el('div', { class: 'card' }, [
-    el('div', { style: 'font-weight:800;font-size:16px', text: 'Appearance & View' }),
-    el('label', { text: 'Mode' }),
-    el('div', { class: 'chip-row' }, [['SYSTEM', 'System'], ['LIGHT', 'Light'], ['DARK', 'Dark']].map(([id, label]) =>
-      el('button', { class: `chip ${state.theme.mode === id ? 'selected' : ''}`, text: label, onClick: () => actions.setThemeMode(id) })
-    )),
-    el('label', { text: 'Color Theme' }),
-    el('div', { class: 'swatches' }, PALETTES.map((p) => el('button', {
-      class: `swatch-btn ${state.theme.palette === p.id ? 'selected' : ''}`,
-      onClick: () => actions.setThemePalette(p.id)
-    }, [el('span', { class: 'dot', style: `background:${p.color}` }), p.label]))),
-    el('label', { text: 'Layout View (Desktop)' }),
-    el('div', { class: 'chip-row' }, [
-      el('button', { class: `chip ${!state.apkFrame ? 'selected' : ''}`, text: 'Adaptive Wide View', onClick: () => { if (state.apkFrame) actions.toggleApkFrame(); } }),
-      el('button', { class: `chip ${state.apkFrame ? 'selected' : ''}`, text: 'Mobile APK View', onClick: () => { if (!state.apkFrame) actions.toggleApkFrame(); } })
-    ])
-  ]));
+  const palObj = PALETTES.find((p) => p.id === state.theme.palette) || PALETTES[0];
+  const iconObj = ICON_STYLES.find((s) => s.id === (state.theme.iconStyle || 'APPLE')) || ICON_STYLES[0];
+  const fontObj = FONT_FAMILIES.find((f) => f.id === (state.theme.fontFamily || 'PLUS_JAKARTA')) || FONT_FAMILIES[0];
+  out.push(settingsTile(
+    'Appearance & Themes',
+    `${palObj.label} • ${iconObj.label} • ${fontObj.label}`,
+    'palette',
+    () => actions.openSub('appearance')
+  ));
 
   // PWA + Same DB Card
   out.push(el('div', { class: 'card primary-tint' }, [
@@ -397,6 +391,183 @@ export function renderSettings(ctx) {
   out.push(el('button', { class: 'btn outline block mt-8', text: 'Change Supabase URL / Key', onClick: actions.clearSupabaseConfig }));
   out.push(el('button', { class: 'btn danger block mt-8', text: 'Sign Out', onClick: actions.signOut }));
   return out;
+}
+
+export function renderAppearance(ctx) {
+  const { state, actions } = ctx;
+  const palObj = PALETTES.find((p) => p.id === state.theme.palette) || PALETTES[0];
+  const fontFam = state.theme.fontFamily || 'PLUS_JAKARTA';
+  const fontScale = Number(state.theme.fontScale) || DEFAULT_FONT_SCALE;
+  const iconScale = Number(state.theme.iconScale) || DEFAULT_ICON_SCALE;
+  const iconStyle = state.theme.iconStyle || 'APPLE';
+  const emojiStyle = state.theme.emojiStyle || 'APPLE';
+  const fontObj = FONT_FAMILIES.find((f) => f.id === fontFam) || FONT_FAMILIES[0];
+  const iconObj = ICON_STYLES.find((s) => s.id === iconStyle) || ICON_STYLES[0];
+  const fontPct = Math.round(fontScale * 100);
+  const iconPct = Math.round(iconScale * 100);
+
+  const fontPctEl = el('span', { class: 'appearance-pct', text: `${fontPct}%` });
+  const iconPctEl = el('span', { class: 'appearance-pct', text: `${iconPct}%` });
+  const previewMetaEl = el('div', {
+    class: 'muted',
+    style: 'font-size:calc(11px * var(--font-scale));flex:1;min-width:0',
+    text: `${fontObj.label} • ${iconObj.label} • ${fontPct}% / ${iconPct}%`
+  });
+
+  const refreshPreviewLabels = () => {
+    const fp = Math.round((Number(state.theme.fontScale) || DEFAULT_FONT_SCALE) * 100);
+    const ip = Math.round((Number(state.theme.iconScale) || DEFAULT_ICON_SCALE) * 100);
+    fontPctEl.textContent = `${fp}%`;
+    iconPctEl.textContent = `${ip}%`;
+    previewMetaEl.textContent = `${fontObj.label} • ${iconObj.label} • ${fp}% / ${ip}%`;
+  };
+
+  const iconSlider = el('input', {
+    class: 'appearance-range',
+    type: 'range',
+    min: String(MIN_ICON_SCALE),
+    max: String(MAX_ICON_SCALE),
+    step: '0.01',
+    value: String(iconScale),
+    'aria-label': 'Icon size',
+    onInput: (e) => {
+      actions.setIconScale(Number(e.target.value), true);
+      refreshPreviewLabels();
+    },
+    onChange: () => ctx.rerender()
+  });
+
+  const fontSlider = el('input', {
+    class: 'appearance-range',
+    type: 'range',
+    min: String(MIN_FONT_SCALE),
+    max: String(MAX_FONT_SCALE),
+    step: '0.01',
+    value: String(fontScale),
+    'aria-label': 'Font size',
+    onInput: (e) => {
+      actions.setFontScale(Number(e.target.value), true);
+      refreshPreviewLabels();
+    },
+    onChange: () => ctx.rerender()
+  });
+
+  const fontPresets = [
+    ['XS', 0.80], ['Small', 0.86], ['Default', 0.92], ['Normal', 1.00], ['Large', 1.12], ['XL', 1.24]
+  ];
+  const iconPresets = [
+    ['Compact', 0.82], ['Normal', 1.00], ['Large', 1.16], ['XL', 1.30]
+  ];
+
+  return [
+    subTopBar(
+      'Appearance & Themes',
+      actions.goBack,
+      el('button', { class: 'btn text-btn', onClick: actions.resetAppearance }, [iconSvg('reset', 15), 'Reset'])
+    ),
+
+    // Live Preview Card at top so every tweak is immediately visible
+    el('div', { class: 'card' }, [
+      el('div', {
+        class: 'muted',
+        style: 'font-size:calc(10px * var(--font-scale));font-weight:800;letter-spacing:0.06em',
+        text: 'LIVE PREVIEW'
+      }),
+      el('div', { class: 'live-preview-top' }, [
+        vehicleBadge('Excavator', 'sm'),
+        vehicleBadge('Dumper', 'sm'),
+        el('div', { style: 'flex:1;min-width:0' }, [
+          el('div', { style: 'font-weight:800;font-size:calc(14px * var(--font-scale))', text: 'EXC-01 • Active Ride' }),
+          el('div', { class: 'muted', style: 'font-size:calc(11px * var(--font-scale))', text: 'Sample timer & fleet card' })
+        ]),
+        el('div', { style: 'text-align:right;flex-shrink:0' }, [
+          el('div', { class: 'mono', style: 'font-size:calc(18px * var(--font-scale));font-weight:800;color:var(--primary)', text: '08:42' }),
+          el('div', { class: 'mono', style: 'font-size:calc(11px * var(--font-scale));font-weight:700;color:var(--tertiary)', text: '₹150' })
+        ])
+      ]),
+      el('div', { class: 'live-preview-emojis' }, ['🚜', '🚚', '🏗️', '🚧', '⏱️', '💰'].map((em) => emojiBadge(em))),
+      el('div', { class: 'live-preview-bottom' }, [
+        previewMetaEl,
+        el('span', { class: 'live-preview-btn', style: `background:${palObj.grad}`, text: '+ Start' })
+      ])
+    ]),
+
+    // Theme & Mode Card
+    el('div', { class: 'card' }, [
+      el('div', { style: 'font-weight:800;font-size:calc(16px * var(--font-scale));margin-bottom:8px', text: 'Theme & Mode' }),
+      el('label', { style: 'margin-top:0', text: 'Display Mode' }),
+      el('div', { class: 'chip-row mb-8' }, [
+        ['SYSTEM', 'System'], ['LIGHT', 'Light'], ['DARK', 'Dark']
+      ].map(([m, label]) => el('button', {
+        class: `chip ${state.theme.mode === m ? 'selected' : ''}`, text: label,
+        onClick: () => actions.setThemeMode(m)
+      }))),
+      el('label', { text: 'Color Theme (✦ Dual Gradient)' }),
+      el('div', { class: 'swatches' }, PALETTES.map((p) => el('button', {
+        class: `swatch-btn ${state.theme.palette === p.id ? 'selected' : ''}`,
+        onClick: () => actions.setThemePalette(p.id)
+      }, [
+        el('span', { class: 'dot', style: `background:${p.grad}` }),
+        p.dual ? `${p.label} ✦` : p.label
+      ]))),
+      el('label', { text: 'Desktop Layout View' }),
+      el('div', { class: 'chip-row' }, [
+        el('button', {
+          class: `chip ${!state.apkFrame ? 'selected' : ''}`, text: 'Adaptive Wide View',
+          onClick: () => { if (state.apkFrame) actions.toggleApkFrame(); }
+        }),
+        el('button', {
+          class: `chip ${state.apkFrame ? 'selected' : ''}`, text: 'Mobile APK View',
+          onClick: () => { if (!state.apkFrame) actions.toggleApkFrame(); }
+        })
+      ])
+    ]),
+
+    // Icons & Emojis Card
+    el('div', { class: 'card' }, [
+      el('div', { style: 'font-weight:800;font-size:calc(16px * var(--font-scale));margin-bottom:8px', text: 'Icons & Emojis' }),
+      el('label', { style: 'margin-top:0', text: 'App Icon Style' }),
+      el('div', { class: 'chip-row wrap' }, ICON_STYLES.map((s) => el('button', {
+        class: `chip ${iconStyle === s.id ? 'selected' : ''}`, text: s.label,
+        onClick: () => actions.setIconStyle(s.id)
+      }))),
+      el('label', { text: 'Emoji Style' }),
+      el('div', { class: 'chip-row wrap' }, EMOJI_STYLES.map((e) => el('button', {
+        class: `chip ${emojiStyle === e.id ? 'selected' : ''}`, text: e.label,
+        onClick: () => actions.setEmojiStyle(e.id)
+      }))),
+      el('div', { class: 'appearance-slider-head' }, [
+        el('label', { text: 'Icon Size' }),
+        iconPctEl
+      ]),
+      iconSlider,
+      el('div', { class: 'chip-row wrap' }, iconPresets.map(([label, scale]) => el('button', {
+        class: `chip mini ${Math.abs(iconScale - scale) < 0.03 ? 'selected' : ''}`, text: label,
+        onClick: () => actions.setIconScale(scale)
+      })))
+    ]),
+
+    // Typography & Font Size Card
+    el('div', { class: 'card' }, [
+      el('div', { style: 'font-weight:800;font-size:calc(16px * var(--font-scale));margin-bottom:8px', text: 'Typography & Font Size' }),
+      el('label', { style: 'margin-top:0', text: 'Font Style' }),
+      el('div', { class: 'chip-row wrap' }, FONT_FAMILIES.map((f) => el('button', {
+        class: `chip ${fontFam === f.id ? 'selected' : ''}`,
+        style: `font-family:${f.css}`,
+        text: f.label,
+        onClick: () => actions.setFontFamily(f.id)
+      }))),
+      el('div', { class: 'appearance-slider-head' }, [
+        el('label', { text: 'Font Size' }),
+        fontPctEl
+      ]),
+      fontSlider,
+      el('div', { class: 'chip-row wrap' }, fontPresets.map(([label, scale]) => el('button', {
+        class: `chip mini ${Math.abs(fontScale - scale) < 0.025 ? 'selected' : ''}`, text: label,
+        onClick: () => actions.setFontScale(scale)
+      })))
+    ])
+  ];
 }
 
 export function renderExpenses(ctx) {

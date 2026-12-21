@@ -3,6 +3,7 @@ package com.example.core.security
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -27,6 +28,11 @@ class SessionPreferences(private val context: Context) {
         val DARK_THEME = booleanPreferencesKey("dark_theme")
         val FOLLOW_SYSTEM_THEME = booleanPreferencesKey("follow_system_theme")
         val THEME_PALETTE = stringPreferencesKey("theme_palette")
+        val FONT_FAMILY = stringPreferencesKey("font_family")
+        val FONT_SCALE = floatPreferencesKey("font_scale")
+        val ICON_SCALE = floatPreferencesKey("icon_scale")
+        val ICON_STYLE = stringPreferencesKey("icon_style")
+        val EMOJI_STYLE = stringPreferencesKey("emoji_style")
         val BACKUP_SCHEDULE = stringPreferencesKey("backup_schedule")
         val LAST_SYNC_AT = stringPreferencesKey("last_sync_at")
         val PWA_URL = stringPreferencesKey("pwa_url")
@@ -51,6 +57,11 @@ class SessionPreferences(private val context: Context) {
     val darkTheme: Flow<Boolean> = context.zoneDataStore.data.map { it[Keys.DARK_THEME] ?: false }
     val followSystemTheme: Flow<Boolean> = context.zoneDataStore.data.map { it[Keys.FOLLOW_SYSTEM_THEME] ?: true }
     val themePalette: Flow<String> = context.zoneDataStore.data.map { it[Keys.THEME_PALETTE] ?: "GOOGLE" }
+    val fontFamily: Flow<String> = context.zoneDataStore.data.map { it[Keys.FONT_FAMILY] ?: "PLUS_JAKARTA" }
+    val fontScale: Flow<Float> = context.zoneDataStore.data.map { it[Keys.FONT_SCALE] ?: 0.92f }
+    val iconScale: Flow<Float> = context.zoneDataStore.data.map { it[Keys.ICON_SCALE] ?: 1.0f }
+    val iconStyle: Flow<String> = context.zoneDataStore.data.map { it[Keys.ICON_STYLE] ?: "APPLE" }
+    val emojiStyle: Flow<String> = context.zoneDataStore.data.map { it[Keys.EMOJI_STYLE] ?: "APPLE" }
     val backupSchedule: Flow<BackupSchedule> = context.zoneDataStore.data.map {
         BackupSchedule.from(it[Keys.BACKUP_SCHEDULE])
     }
@@ -87,6 +98,46 @@ class SessionPreferences(private val context: Context) {
     suspend fun setThemePalette(paletteName: String) {
         context.zoneDataStore.edit { prefs ->
             prefs[Keys.THEME_PALETTE] = paletteName
+        }
+    }
+
+    suspend fun setFontFamily(familyName: String) {
+        context.zoneDataStore.edit { prefs ->
+            prefs[Keys.FONT_FAMILY] = familyName
+        }
+    }
+
+    suspend fun setFontScale(scale: Float) {
+        context.zoneDataStore.edit { prefs ->
+            prefs[Keys.FONT_SCALE] = scale.coerceIn(0.78f, 1.28f)
+        }
+    }
+
+    suspend fun setIconScale(scale: Float) {
+        context.zoneDataStore.edit { prefs ->
+            prefs[Keys.ICON_SCALE] = scale.coerceIn(0.75f, 1.35f)
+        }
+    }
+
+    suspend fun setIconStyle(styleName: String) {
+        context.zoneDataStore.edit { prefs ->
+            prefs[Keys.ICON_STYLE] = styleName
+        }
+    }
+
+    suspend fun setEmojiStyle(styleName: String) {
+        context.zoneDataStore.edit { prefs ->
+            prefs[Keys.EMOJI_STYLE] = styleName
+        }
+    }
+
+    suspend fun resetDisplayPrefs() {
+        context.zoneDataStore.edit { prefs ->
+            prefs[Keys.FONT_FAMILY] = "PLUS_JAKARTA"
+            prefs[Keys.FONT_SCALE] = 0.92f
+            prefs[Keys.ICON_SCALE] = 1.0f
+            prefs[Keys.ICON_STYLE] = "APPLE"
+            prefs[Keys.EMOJI_STYLE] = "APPLE"
         }
     }
 

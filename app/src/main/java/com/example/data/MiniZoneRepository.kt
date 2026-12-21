@@ -82,6 +82,11 @@ class MiniZoneRepository(
     val darkTheme: Flow<Boolean> = prefs.darkTheme
     val followSystemTheme: Flow<Boolean> = prefs.followSystemTheme
     val themePalette: Flow<String> = prefs.themePalette
+    val fontFamily: Flow<String> = prefs.fontFamily
+    val fontScale: Flow<Float> = prefs.fontScale
+    val iconScale: Flow<Float> = prefs.iconScale
+    val iconStyle: Flow<String> = prefs.iconStyle
+    val emojiStyle: Flow<String> = prefs.emojiStyle
     val backupSchedule: Flow<BackupSchedule> = prefs.backupSchedule
     val lastSyncAt: Flow<String?> = prefs.lastSyncAt
     val pwaUrl: Flow<String> = prefs.pwaUrl
@@ -642,6 +647,18 @@ class MiniZoneRepository(
     suspend fun setTheme(followSystem: Boolean, darkTheme: Boolean) = prefs.setTheme(followSystem, darkTheme)
 
     suspend fun setThemePalette(paletteName: String) = prefs.setThemePalette(paletteName)
+
+    suspend fun setFontFamily(familyName: String) = prefs.setFontFamily(familyName)
+
+    suspend fun setFontScale(scale: Float) = prefs.setFontScale(scale)
+
+    suspend fun setIconScale(scale: Float) = prefs.setIconScale(scale)
+
+    suspend fun setIconStyle(styleName: String) = prefs.setIconStyle(styleName)
+
+    suspend fun setEmojiStyle(styleName: String) = prefs.setEmojiStyle(styleName)
+
+    suspend fun resetDisplayPrefs() = prefs.resetDisplayPrefs()
 
     suspend fun setPwaUrl(url: String) = prefs.setPwaUrl(url)
 

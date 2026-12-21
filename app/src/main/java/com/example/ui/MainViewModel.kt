@@ -34,7 +34,12 @@ import com.example.core.domain.UserRole
 import com.example.core.export.ExportManager
 import com.example.core.export.ExportPayload
 import com.example.core.security.SupabaseConfig
+import com.example.ui.theme.AppEmojiStyle
+import com.example.ui.theme.AppFontFamily
+import com.example.ui.theme.AppIconStyle
 import com.example.ui.theme.AppThemePalette
+import com.example.ui.theme.DEFAULT_FONT_SCALE
+import com.example.ui.theme.DEFAULT_ICON_SCALE
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,6 +74,11 @@ data class MainUiState(
     val followSystemTheme: Boolean = true,
     val darkTheme: Boolean = false,
     val themePalette: AppThemePalette = AppThemePalette.GOOGLE,
+    val fontFamily: AppFontFamily = AppFontFamily.PLUS_JAKARTA,
+    val fontScale: Float = DEFAULT_FONT_SCALE,
+    val iconScale: Float = DEFAULT_ICON_SCALE,
+    val iconStyle: AppIconStyle = AppIconStyle.APPLE,
+    val emojiStyle: AppEmojiStyle = AppEmojiStyle.APPLE,
     val pwaUrl: String = "",
     val backupSchedule: BackupSchedule = BackupSchedule.DAILY,
     val toys: List<Toy> = emptyList(),
@@ -167,6 +177,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.themePalette.collectLatest { raw ->
                 _state.update { it.copy(themePalette = AppThemePalette.from(raw)) }
+            }
+        }
+        viewModelScope.launch {
+            repo.fontFamily.collectLatest { raw ->
+                _state.update { it.copy(fontFamily = AppFontFamily.from(raw)) }
+            }
+        }
+        viewModelScope.launch {
+            repo.fontScale.collectLatest { scale ->
+                _state.update { it.copy(fontScale = scale) }
+            }
+        }
+        viewModelScope.launch {
+            repo.iconScale.collectLatest { scale ->
+                _state.update { it.copy(iconScale = scale) }
+            }
+        }
+        viewModelScope.launch {
+            repo.iconStyle.collectLatest { raw ->
+                _state.update { it.copy(iconStyle = AppIconStyle.from(raw)) }
+            }
+        }
+        viewModelScope.launch {
+            repo.emojiStyle.collectLatest { raw ->
+                _state.update { it.copy(emojiStyle = AppEmojiStyle.from(raw)) }
             }
         }
         viewModelScope.launch {
@@ -639,6 +674,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemePalette(palette: AppThemePalette) {
         viewModelScope.launch { repo.setThemePalette(palette.name) }
+    }
+
+    fun setFontFamily(family: AppFontFamily) {
+        viewModelScope.launch { repo.setFontFamily(family.name) }
+    }
+
+    fun setFontScale(scale: Float) {
+        viewModelScope.launch { repo.setFontScale(scale) }
+    }
+
+    fun setIconScale(scale: Float) {
+        viewModelScope.launch { repo.setIconScale(scale) }
+    }
+
+    fun setIconStyle(style: AppIconStyle) {
+        viewModelScope.launch { repo.setIconStyle(style.name) }
+    }
+
+    fun setEmojiStyle(style: AppEmojiStyle) {
+        viewModelScope.launch { repo.setEmojiStyle(style.name) }
+    }
+
+    fun resetAppearance() {
+        viewModelScope.launch {
+            repo.resetDisplayPrefs()
+            _state.update { it.copy(infoMessage = "Appearance reset to default.") }
+        }
     }
 
     fun setPwaUrl(url: String) {
